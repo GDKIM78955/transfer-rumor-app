@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V7.5", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V7.6", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
@@ -237,14 +237,18 @@ def fetch_article_body(url: str, fallback: str = "") -> str:
     return re.sub(r"<[^>]+>", " ", fallback or "").strip()[:2000]
 
 def analyze_article(api_key: str, mode: str, item: dict, body: str):
-    prompt = f"""유럽 축구 이적시장 전문 애널리스트로서 아래 기사 원문을 읽고 JSON으로만 응답하세요.
+    prompt = f"""유럽 축구 이적시장 전문 애널리스트로서 아래 기사 원문을 읽고 단일 JSON 객체({{...}})로만 응답하세요.
 언론사: {item['source']} (Tier {item['tier']}) / 원문 제목: {item['title_en']}
 원문 본문: {body if body else '(본문 수집 불가 - 제목 기준 분석)'}
 JSON 키:
 {{"player_name":"핵심 선수 한글명","age_pos":"나이·포지션","from_club":"원소속팀 한글명","to_club":"영입 구단 한글명","fee":"이적료/조건","stage":"확정/오피셜, 협상 임박, 오퍼/협상, 재계약 논의, 관심/링크 중 택1","headline_ko":"블로그·카페 제목용 한 줄 요약","title_alt":"블로그 클릭용 제목 후보 2","summary_points":["핵심 팩트 1줄","핵심 팩트 1줄","핵심 팩트 1줄"],"scout_comment":"공신력 및 관전 포인트 1~2문장","hashtags":"#해외축구 #이적시장 #선수명 #구단명 등 6개"}}"""
     res, used, err = call_gemini(api_key, mode, prompt, True)
-    if res: res["_used_model"] = used
-    return res, err
+    if isinstance(res, list) and res and isinstance(res[0], dict):
+        res = res[0]
+    if isinstance(res, dict):
+        res["_used_model"] = used
+        return res, err
+    return None, err or "AI 응답 형식 오류 (다시 시도해 주세요)"
 
 def generate_briefing(api_key: str, mode: str, items: list):
     top = [x for x in items if x["tier"] in (1, 2)][:10]
@@ -632,11 +636,11 @@ with st.sidebar:
     gdrive_logos = load_gdrive_logos(gdrive_url)
     selected_sources = st.multiselect("📰 언론사 & 1티어 기자 피드 (28곳)", list(FEEDS.keys()), default=list(FEEDS.keys()))
     auto_translate = st.toggle("한글 자동 번역 (무료)", value=True)
-    auto_refresh = st.toggle("⏱️ 10분 자동 새로고침", value=False, help="켜두면 10분마다 최신 기사를 자동 갱신합니다. 포스팅 작업 중엔 꺼두세요.")
+    auto_refresh = st.toggle("⏱️ 10분 자동 새로고침", value=False, help="켜두면 10분마다 최신 기사를 자동 갱신합니다.")
     if auto_refresh:
-        if not st.session_state.get("_ar_armed"):
+        if "next_refresh_ts" not in st.session_state:
             st.session_state["next_refresh_ts"] = time.time() + 600
-        target_ms = int(st.session_state.get("next_refresh_ts", time.time() + 600) * 1000)
+        target_ms = int(st.session_state["next_refresh_ts"] * 1000)
         components.html(f"""<div id="cd" style="font-family:sans-serif;font-size:13px;font-weight:700;color:#10b981;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);border-radius:8px;padding:6px 10px;text-align:center;">다음 새로고침까지 계산 중...</div>
         <script>
           const t = {target_ms};
@@ -650,13 +654,11 @@ with st.sidebar:
         </script>""", height=38)
         @st.fragment(run_every="10m")
         def _ar():
-            if st.session_state.get("_ar_armed"):
+            if time.time() >= st.session_state.get("next_refresh_ts", 0) - 5:
                 st.session_state["next_refresh_ts"] = time.time() + 600
                 fetch_all.clear(); st.rerun(scope="app")
-            st.session_state["_ar_armed"] = True
         _ar()
     else:
-        st.session_state["_ar_armed"] = False
         st.session_state.pop("next_refresh_ts", None)
     time_filter = st.selectbox("🕒 보도 시간 필터", list(TIME_FILTERS.keys()), index=list(TIME_FILTERS.keys()).index(st.session_state["time_filter"]))
     st.session_state["time_filter"] = time_filter
@@ -670,7 +672,7 @@ with st.sidebar:
         if auto_refresh: st.session_state["next_refresh_ts"] = time.time() + 600
         st.rerun()
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V7.5")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V7.6")
 st.caption("1티어 기자 속보 + 25개 언론사 · 블로그 표 요약(원클릭 복사) · 카운트다운 자동갱신 · 포스팅 대기함")
 
 q_clubs = ["전체", "아스널", "맨시티", "맨유", "리버풀", "첼시", "토트넘", "레알마드리드", "바르셀로나", "바이에른뮌헨"]
