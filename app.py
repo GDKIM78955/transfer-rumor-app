@@ -17,7 +17,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V5.2", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V5.3", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
@@ -121,21 +121,57 @@ TIER_META = {
     3: {"badge": "🔴 Tier 3 (루머 주의)", "short": "Tier 3 (루머·교차검증 필요)", "css": "badge-t3", "score": "4.5", "pct": "45%", "color": "#ef4444", "comment": "속보성 타블로이드·루머 매체입니다. 1~2티어 후속 보도로 교차 검증이 필요합니다."},
 }
 
-CLUB_NAMES = {
-    "arsenal": "아스널", "chelsea": "첼시", "liverpool": "리버풀",
-    "man city": "맨시티", "manchester city": "맨시티", "man utd": "맨유", "manchester united": "맨유",
-    "tottenham": "토트넘", "spurs": "토트넘", "newcastle": "뉴캐슬", "aston villa": "아스톤빌라",
-    "west ham": "웨스트햄", "brighton": "브라이튼", "everton": "에버튼", "fulham": "풀럼",
-    "crystal palace": "크리스탈팰리스", "brentford": "브렌트포드", "wolves": "울버햄튼",
-    "nottingham forest": "노팅엄", "bournemouth": "본머스",
-    "real madrid": "레알마드리드", "barcelona": "바르셀로나", "atletico": "아틀레티코",
-    "bayern": "바이에른뮌헨", "dortmund": "도르트문트", "leverkusen": "레버쿠젠", "leipzig": "라이프치히",
-    "juventus": "유벤투스", "ac milan": "AC밀란", "inter": "인터밀란", "napoli": "나폴리",
-    "roma": "AS로마", "lazio": "라치오", "atalanta": "아탈란타",
-    "psg": "PSG", "paris saint-germain": "PSG", "marseille": "마르세유", "lyon": "리옹", "monaco": "모나코",
-    "sporting": "스포르팅", "benfica": "벤피카", "porto": "포르투",
-    "fenerbahce": "페네르바체", "galatasaray": "갈라타사라이", "ajax": "아약스", "psv": "PSV",
-    "feyenoord": "페예노르트", "celtic": "셀틱", "rangers": "레인저스",
+# (한글 대표명, 드라이브 파일명 매칭용 별칭 리스트, 공식 투명 PNG 백업 URL)
+CLUB_DB = {
+    "arsenal": ("아스널", ["아스널", "아스날", "arsenal"], "https://a.espncdn.com/i/teamlogos/soccer/500/359.png"),
+    "chelsea": ("첼시", ["첼시", "chelsea"], "https://a.espncdn.com/i/teamlogos/soccer/500/363.png"),
+    "liverpool": ("리버풀", ["리버풀", "liverpool"], "https://a.espncdn.com/i/teamlogos/soccer/500/364.png"),
+    "man city": ("맨시티", ["맨시티", "맨체스터시티", "mancity", "manchestercity"], "https://a.espncdn.com/i/teamlogos/soccer/500/382.png"),
+    "manchester city": ("맨시티", ["맨시티", "맨체스터시티", "mancity", "manchestercity"], "https://a.espncdn.com/i/teamlogos/soccer/500/382.png"),
+    "man utd": ("맨유", ["맨유", "맨체스터유나이티드", "manutd", "manchesterunited"], "https://a.espncdn.com/i/teamlogos/soccer/500/360.png"),
+    "manchester united": ("맨유", ["맨유", "맨체스터유나이티드", "manutd", "manchesterunited"], "https://a.espncdn.com/i/teamlogos/soccer/500/360.png"),
+    "tottenham": ("토트넘", ["토트넘", "토트넘홋스퍼", "tottenham", "spurs"], "https://a.espncdn.com/i/teamlogos/soccer/500/367.png"),
+    "spurs": ("토트넘", ["토트넘", "토트넘홋스퍼", "tottenham", "spurs"], "https://a.espncdn.com/i/teamlogos/soccer/500/367.png"),
+    "newcastle": ("뉴캐슬", ["뉴캐슬", "뉴캐슬유나이티드", "newcastle"], "https://a.espncdn.com/i/teamlogos/soccer/500/361.png"),
+    "aston villa": ("아스톤빌라", ["아스톤빌라", "애스턴빌라", "astonvilla"], "https://a.espncdn.com/i/teamlogos/soccer/500/362.png"),
+    "west ham": ("웨스트햄", ["웨스트햄", "westham"], "https://a.espncdn.com/i/teamlogos/soccer/500/371.png"),
+    "brighton": ("브라이튼", ["브라이튼", "브라이턴", "brighton"], "https://a.espncdn.com/i/teamlogos/soccer/500/331.png"),
+    "everton": ("에버튼", ["에버튼", "에버턴", "everton"], "https://a.espncdn.com/i/teamlogos/soccer/500/368.png"),
+    "fulham": ("풀럼", ["풀럼", "풀햄", "fulham"], "https://a.espncdn.com/i/teamlogos/soccer/500/370.png"),
+    "crystal palace": ("크리스탈팰리스", ["크리스탈팰리스", "크리스털팰리스", "crystalpalace"], "https://a.espncdn.com/i/teamlogos/soccer/500/384.png"),
+    "brentford": ("브렌트포드", ["브렌트포드", "brentford"], "https://a.espncdn.com/i/teamlogos/soccer/500/337.png"),
+    "wolves": ("울버햄튼", ["울버햄튼", "울브스", "wolves"], "https://a.espncdn.com/i/teamlogos/soccer/500/380.png"),
+    "nottingham forest": ("노팅엄", ["노팅엄", "노팅엄포레스트", "nottingham"], "https://a.espncdn.com/i/teamlogos/soccer/500/393.png"),
+    "bournemouth": ("본머스", ["본머스", "bournemouth"], "https://a.espncdn.com/i/teamlogos/soccer/500/349.png"),
+    "real madrid": ("레알마드리드", ["레알마드리드", "레알", "realmadrid"], "https://a.espncdn.com/i/teamlogos/soccer/500/86.png"),
+    "barcelona": ("바르셀로나", ["바르셀로나", "바르샤", "barcelona"], "https://a.espncdn.com/i/teamlogos/soccer/500/83.png"),
+    "atletico": ("아틀레티코", ["아틀레티코", "아틀레티코마드리드", "atletico"], "https://a.espncdn.com/i/teamlogos/soccer/500/1068.png"),
+    "bayern": ("바이에른뮌헨", ["바이에른뮌헨", "뮌헨", "bayern"], "https://a.espncdn.com/i/teamlogos/soccer/500/132.png"),
+    "dortmund": ("도르트문트", ["도르트문트", "dortmund"], "https://a.espncdn.com/i/teamlogos/soccer/500/124.png"),
+    "leverkusen": ("레버쿠젠", ["레버쿠젠", "leverkusen"], "https://a.espncdn.com/i/teamlogos/soccer/500/131.png"),
+    "leipzig": ("라이프치히", ["라이프치히", "leipzig"], "https://a.espncdn.com/i/teamlogos/soccer/500/11420.png"),
+    "juventus": ("유벤투스", ["유벤투스", "juventus"], "https://a.espncdn.com/i/teamlogos/soccer/500/111.png"),
+    "ac milan": ("AC밀란", ["ac밀란", "밀란", "acmilan"], "https://a.espncdn.com/i/teamlogos/soccer/500/103.png"),
+    "inter": ("인터밀란", ["인터밀란", "인테르", "inter"], "https://a.espncdn.com/i/teamlogos/soccer/500/110.png"),
+    "napoli": ("나폴리", ["나폴리", "napoli"], "https://a.espncdn.com/i/teamlogos/soccer/500/114.png"),
+    "roma": ("AS로마", ["as로마", "로마", "roma"], "https://a.espncdn.com/i/teamlogos/soccer/500/104.png"),
+    "lazio": ("라치오", ["라치오", "lazio"], "https://a.espncdn.com/i/teamlogos/soccer/500/112.png"),
+    "atalanta": ("아탈란타", ["아탈란타", "atalanta"], "https://a.espncdn.com/i/teamlogos/soccer/500/105.png"),
+    "psg": ("PSG", ["psg", "파리생제르맹", "파리"], "https://a.espncdn.com/i/teamlogos/soccer/500/160.png"),
+    "paris saint-germain": ("PSG", ["psg", "파리생제르맹", "파리"], "https://a.espncdn.com/i/teamlogos/soccer/500/160.png"),
+    "marseille": ("마르세유", ["마르세유", "marseille"], "https://a.espncdn.com/i/teamlogos/soccer/500/176.png"),
+    "lyon": ("리옹", ["리옹", "lyon"], "https://a.espncdn.com/i/teamlogos/soccer/500/167.png"),
+    "monaco": ("모나코", ["모나코", "monaco"], "https://a.espncdn.com/i/teamlogos/soccer/500/174.png"),
+    "sporting": ("스포르팅", ["스포르팅", "sporting"], "https://a.espncdn.com/i/teamlogos/soccer/500/2250.png"),
+    "benfica": ("벤피카", ["벤피카", "benfica"], "https://a.espncdn.com/i/teamlogos/soccer/500/1929.png"),
+    "porto": ("포르투", ["포르투", "porto"], "https://a.espncdn.com/i/teamlogos/soccer/500/437.png"),
+    "fenerbahce": ("페네르바체", ["페네르바체", "fenerbahce"], "https://a.espncdn.com/i/teamlogos/soccer/500/436.png"),
+    "galatasaray": ("갈라타사라이", ["갈라타사라이", "galatasaray"], "https://a.espncdn.com/i/teamlogos/soccer/500/432.png"),
+    "ajax": ("아약스", ["아약스", "ajax"], "https://a.espncdn.com/i/teamlogos/soccer/500/139.png"),
+    "psv": ("PSV", ["psv", "에인트호번"], "https://a.espncdn.com/i/teamlogos/soccer/500/148.png"),
+    "feyenoord": ("페예노르트", ["페예노르트", "feyenoord"], "https://a.espncdn.com/i/teamlogos/soccer/500/142.png"),
+    "celtic": ("셀틱", ["셀틱", "celtic"], "https://a.espncdn.com/i/teamlogos/soccer/500/256.png"),
+    "rangers": ("레인저스", ["레인저스", "rangers"], "https://a.espncdn.com/i/teamlogos/soccer/500/257.png"),
 }
 
 STRICT_TRANSFER_PHRASES = [
@@ -233,7 +269,7 @@ def analyze_article_with_gemini(api_key: str, primary_model: str, item: dict, ar
     return None, last_err
 
 # =====================================================================
-# 3. 구글 드라이브 로고 로딩 복구 + 투명화 + 번역 + RSS 수집
+# 3. 구글 드라이브 로고 + 투명 백업 로고 2중 안전장치
 # =====================================================================
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_gdrive_logos(folder_url: str) -> dict:
@@ -257,27 +293,37 @@ def load_gdrive_logos(folder_url: str) -> dict:
     return logos
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def get_transparent_logo_bytes(file_id: str):
-    urls = [
-        f"https://lh3.googleusercontent.com/d/{file_id}=s256",
-        f"https://drive.google.com/thumbnail?id={file_id}&sz=w200",
-        f"https://drive.google.com/uc?export=download&id={file_id}",
-    ]
+def get_logo_bytes(file_id: str = None, fallback_url: str = None):
+    """구글 드라이브 로고(자동 투명화) 우선 시도 -> 실패 시 투명 백업 PNG 반환"""
+    urls = []
+    if file_id:
+        urls.extend([
+            f"https://lh3.googleusercontent.com/d/{file_id}=s256",
+            f"https://drive.google.com/thumbnail?id={file_id}&sz=w200",
+            f"https://drive.google.com/uc?export=download&id={file_id}",
+        ])
+    if fallback_url:
+        urls.append(fallback_url)
+
     img = None
     for url in urls:
         try:
-            res = requests.get(url, headers=HEADERS, timeout=8)
+            res = requests.get(url, headers=HEADERS, timeout=6)
             if res.status_code == 200:
                 img = Image.open(io.BytesIO(res.content)).convert("RGBA")
                 break
         except Exception:
             continue
+
     if img is None:
         return None
+
     img.thumbnail((160, 160), Image.Resampling.LANCZOS)
     w, h = img.size
     pixels = img.load()
     corners = [pixels[0, 0], pixels[w - 1, 0], pixels[0, h - 1], pixels[w - 1, h - 1]]
+
+    # 이미 투명 배경이면 그대로 여백만 정리해 반환
     if sum(1 for c in corners if c[3] < 20) >= 3:
         bbox = img.getbbox()
         if bbox:
@@ -312,25 +358,28 @@ def get_transparent_logo_bytes(file_id: str):
     img.save(out, format="PNG")
     return out.getvalue()
 
-def find_gdrive_file_id(kr_name: str, gdrive_logos: dict):
-    norm = kr_name.replace(" ", "").lower()
-    if norm in gdrive_logos:
-        return gdrive_logos[norm]
-    for g_key, f_id in gdrive_logos.items():
-        if len(g_key) >= 2 and (g_key in norm or norm in g_key):
-            return f_id
+def find_gdrive_file_id(aliases: list, gdrive_logos: dict):
+    for alias in aliases:
+        norm = alias.replace(" ", "").lower()
+        if norm in gdrive_logos:
+            return gdrive_logos[norm]
+        for g_key, f_id in gdrive_logos.items():
+            if len(g_key) >= 2 and (g_key in norm or norm in g_key):
+                return f_id
     return None
 
 def detect_clubs(title_en: str, title_ko: str, gdrive_logos: dict):
+    """구단 감지 -> (구단명, 드라이브_ID, 백업_투명PNG_URL) 리스트 반환"""
     t_en, t_ko_norm = title_en.lower(), title_ko.replace(" ", "").lower()
     found = {}
-    for eng_key, kr_name in CLUB_NAMES.items():
+    for eng_key, (kr_name, aliases, fallback_url) in CLUB_DB.items():
         if eng_key in t_en and kr_name not in found:
-            found[kr_name] = find_gdrive_file_id(kr_name, gdrive_logos)
+            f_id = find_gdrive_file_id(aliases, gdrive_logos)
+            found[kr_name] = (f_id, fallback_url)
     for g_key, f_id in gdrive_logos.items():
         if len(g_key) >= 2 and g_key in t_ko_norm and not any(g_key in k.replace(" ", "").lower() for k in found):
-            found[g_key] = f_id
-    return list(found.items())
+            found[g_key] = (f_id, None)
+    return [(k, v[0], v[1]) for k, v in found.items()]
 
 def translate_one(text: str) -> str:
     try:
@@ -574,7 +623,7 @@ with st.sidebar:
     strict_mode = st.toggle("🎯 엄격한 선수 이적 필터 (잡기사 차단)", value=True)
     gdrive_url = st.text_input("📁 구글 드라이브 로고 폴더 URL", value=DEFAULT_GDRIVE_FOLDER)
     gdrive_logos = load_gdrive_logos(gdrive_url)
-    st.caption(f"드라이브 로고 {len(gdrive_logos)}개 연동됨" if gdrive_logos else "드라이브 로고 미감지")
+    st.caption(f"드라이브 로고 {len(gdrive_logos)}개 연동 + 공식 투명 로고 백업" if gdrive_logos else "공식 투명 로고 사용 중")
 
     selected_sources = st.multiselect("📰 언론사 선택 (25곳)", options=list(FEEDS.keys()), default=list(FEEDS.keys()))
     auto_translate = st.toggle("한글 자동 번역 켜기 (무료)", value=True)
@@ -582,12 +631,12 @@ with st.sidebar:
     max_items = st.slider("표시할 최대 기사 수", 10, 100, 30, step=10)
 
     if st.button("🔄 새로고침 (캐시 초기화)", type="primary", use_container_width=True):
-        fetch_all_rumors.clear(); load_gdrive_logos.clear(); get_transparent_logo_bytes.clear()
+        fetch_all_rumors.clear(); load_gdrive_logos.clear(); get_logo_bytes.clear()
         st.session_state["ko_cache"] = {}
         st.rerun()
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V5.2")
-st.caption("무료 수집·번역(한도 0 소모) · 선택한 기사만 원문 본문 AI 심층 분석 · 카페용 PNG 리포트")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V5.3")
+st.caption("무료 수집·번역(한도 0 소모) · 선택한 기사만 원문 본문 AI 심층 분석 · 투명 구단 로고 · 카페용 PNG 리포트")
 
 with st.spinner("25개 해외 언론사에서 선수 이적 루머만 선별하는 중..."):
     raw_rumors = fetch_all_rumors(selected_sources, strict_mode)
@@ -626,11 +675,10 @@ def render_rumor_cards(items: list, prefix: str):
             col_logo, col_content = st.columns([1, 11], vertical_alignment="center")
             logo_bytes = None
             with col_logo:
-                for _, f_id in item["clubs"]:
-                    if f_id:
-                        logo_bytes = get_transparent_logo_bytes(f_id)
-                        if logo_bytes:
-                            st.image(logo_bytes, width=56); break
+                for _, f_id, fallback_url in item["clubs"]:
+                    logo_bytes = get_logo_bytes(f_id, fallback_url)
+                    if logo_bytes:
+                        st.image(logo_bytes, width=56); break
                 if not logo_bytes:
                     st.markdown("<div style='font-size:2.2rem; text-align:center;'>⚽</div>", unsafe_allow_html=True)
 
