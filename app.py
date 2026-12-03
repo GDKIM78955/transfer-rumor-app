@@ -1,4 +1,4 @@
-import re, os, io, json, html, time, base64
+import re, os, io, csv, json, html, time, base64
 from collections import deque, Counter
 from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
@@ -12,7 +12,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V8.3", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V8.4", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 DEFAULT_GSHEET_WEBHOOK = "https://script.google.com/macros/s/AKfycbxzhNx1tPk9VwMvYO0kt-0SiOYPULcaScyba8IRjgsd9z2nQlveNxXvtme79xcfE2-ZQQ/exec"
@@ -67,6 +67,23 @@ def s_esc(val, default="") -> str:
 def s_list(val) -> list:
     if isinstance(val, list): return [str(x) for x in val if x is not None and str(x).strip()]
     return [str(val)] if val else []
+
+def default_season_label() -> str:
+    now = datetime.now(KST)
+    y, m = now.year, now.month
+    if m >= 11: return f"{y}-{str(y+1)[-2:]} 겨울"
+    if m <= 3: return f"{y-1}-{str(y)[-2:]} 겨울"
+    return f"{y} 여름"
+
+def make_csv_bytes(rows: list) -> bytes:
+    if not rows: return b""
+    buf = io.StringIO()
+    headers = list(rows[0].keys())
+    writer = csv.DictWriter(buf, fieldnames=headers)
+    writer.writeheader()
+    for r in rows:
+        writer.writerow({k: r.get(k, "") for k in headers})
+    return buf.getvalue().encode("utf-8-sig")
 
 FEEDS = {
     "🎙️ 로마노 속보 (Romano)": {"url": "https://news.google.com/rss/search?q=%22Fabrizio+Romano%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "파브리지오 로마노"},
@@ -283,7 +300,7 @@ def is_valid_webhook(url: str) -> bool:
 def gsheet_load(url: str):
     if not is_valid_webhook(url): return {"rumors": [], "bookmarks": [], "ai_reports": []}
     try:
-        r = requests.get(url.strip(), timeout=12)
+        r = requests.get(url.strip(), timeout=14)
         if r.status_code == 200:
             d = r.json()
             if isinstance(d, dict) and d.get("status") == "ok": return d
@@ -293,7 +310,7 @@ def gsheet_load(url: str):
 def gsheet_post(url: str, payload: dict):
     if not is_valid_webhook(url): return None
     try:
-        r = requests.post(url.strip(), json=payload, timeout=15)
+        r = requests.post(url.strip(), json=payload, timeout=20)
         if r.status_code == 200: return r.json()
     except Exception: pass
     return None
@@ -348,6 +365,18 @@ def gsheet_save_ai_report(url: str, item: dict, ai: dict) -> bool:
         return True
     return False
 
+def gsheet_cleanup_records(url: str, action: str, cutoff_str: str, season_label: str = "", include_ai: bool = False):
+    res = gsheet_post(url, {
+        "action": action,
+        "cutoff_date": cutoff_str,
+        "season": season_label.strip() or default_season_label(),
+        "include_ai": bool(include_ai),
+    })
+    if res and res.get("status") == "ok":
+        gsheet_load.clear()
+        return res
+    return None
+
 @st.cache_data(ttl=1800, show_spinner=False)
 def get_available_models(api_key: str) -> list:
     try:
@@ -385,11 +414,10 @@ def call_gemini(api_key: str, mode: str, prompt: str, json_mode: bool = True):
                 last_err = str(e); break
     return None, None, last_err
 
-# ================= 원문 URL 해독 & 3단계 본문 추출 엔진 (V8.3) =================
+# ================= 원문 URL 해독 & 3단계 본문 추출 엔진 =================
 @st.cache_data(ttl=3600, show_spinner=False)
 def resolve_real_url(url: str) -> str:
-    if not url: return url
-    if "news.google.com" not in url:
+    if not url or "news.google.com" not in url:
         return url
     parsed = urlparse(url)
     parts = [p for p in parsed.path.split("/") if p]
@@ -403,7 +431,7 @@ def resolve_real_url(url: str) -> str:
     if not article_id:
         return url
 
-    # 1) 구형 Google News Base64 Protobuf 해독 시도
+    # 1) 구형 Google News Base64 Protobuf 해독
     try:
         padded = article_id + "=" * (-len(article_id) % 4)
         raw_bytes = base64.urlsafe_b64decode(padded)
@@ -415,11 +443,10 @@ def resolve_real_url(url: str) -> str:
     except Exception:
         pass
 
-    # 2) 신형 Google News batchexecute (Fbv4je) 해독 시도
+    # 2) 신형 Google News batchexecute (Fbv4je) 해독
     try:
         sess = requests.Session()
-        page_url = f"https://news.google.com/articles/{article_id}"
-        r = sess.get(page_url, headers=HEADERS, timeout=8)
+        r = sess.get(f"https://news.google.com/articles/{article_id}", headers=HEADERS, timeout=8)
         if r.status_code == 200:
             soup = BeautifulSoup(r.text, "html.parser")
             cwiz = soup.find("c-wiz")
@@ -459,7 +486,7 @@ def resolve_real_url(url: str) -> str:
     except Exception:
         pass
 
-    # 3) 최종 리다이렉트 추적 폴백
+    # 3) 리다이렉트 추적 폴백
     try:
         r3 = requests.get(url, headers=HEADERS, timeout=6, allow_redirects=True)
         if r3.url and "news.google.com" not in r3.url:
@@ -527,7 +554,6 @@ def fetch_article_body_enhanced(url: str, fallback: str = "") -> dict:
     real_url = resolve_real_url(url)
     gnews_decoded = (real_url != url)
 
-    # 1단계: 직접 요청 (JSON-LD + 본문 태그)
     try:
         r = requests.get(real_url, headers=HEADERS, timeout=9)
         if r.status_code == 200 and r.text:
@@ -538,7 +564,6 @@ def fetch_article_body_enhanced(url: str, fallback: str = "") -> dict:
     except Exception:
         pass
 
-    # 2단계: Jina Reader 우회 추출 (JS 렌더링·403 차단 우회)
     try:
         jr = requests.get(
             f"https://r.jina.ai/{real_url}",
@@ -556,7 +581,6 @@ def fetch_article_body_enhanced(url: str, fallback: str = "") -> dict:
     except Exception:
         pass
 
-    # 3단계: Wayback Machine 아카이브 우회
     try:
         wb = requests.get(f"https://archive.org/wayback/available?url={real_url}", timeout=4).json()
         snap = wb.get("archived_snapshots", {}).get("closest", {})
@@ -569,7 +593,6 @@ def fetch_article_body_enhanced(url: str, fallback: str = "") -> dict:
     except Exception:
         pass
 
-    # 4단계: 폴백 (RSS 요약)
     fb_txt = re.sub(r"<[^>]+>", " ", fallback or "").strip()[:2000]
     return {"text": fb_txt, "method": "원문 차단/실패 (RSS 요약 사용)", "real_url": real_url, "ok": False, "chars": len(fb_txt)}
 
@@ -599,9 +622,7 @@ def analyze_multi_articles(api_key: str, mode: str, main_item: dict, related_ite
     with ThreadPoolExecutor(max_workers=5) as ex:
         infos = list(ex.map(_fetch_one_info, bundle))
 
-    blocks = []
-    merged_sources = []
-    ok_cnt = 0
+    blocks, merged_sources, ok_cnt = [], [], 0
     for idx, (art, inf) in enumerate(zip(bundle, infos), 1):
         merged_sources.append(f"{art['source']}(T{art['tier']})")
         if inf["ok"]: ok_cnt += 1
@@ -822,7 +843,10 @@ def fetch_one(src: str, meta: dict, strict: bool):
             })
     except Exception: pass
     return items
-    @st.cache_data(ttl=300, show_spinner=False)
+
+# ==================== PART 1 끝 (아래 줄에 파트 2 붙여넣기) ====================
+# ==================== PART 2 시작 (맨 앞 공백 없이 붙여넣기) ====================
+@st.cache_data(ttl=300, show_spinner=False)
 def fetch_all(sources, strict: bool):
     res = []
     with ThreadPoolExecutor(max_workers=20) as ex:
@@ -1056,6 +1080,8 @@ st.session_state.setdefault("timeline_blogs", {})
 st.session_state.setdefault("bookmarks", {})
 st.session_state.setdefault("quick_club", "")
 st.session_state.setdefault("time_filter", "전체")
+st.session_state.setdefault("cleanup_cutoff_date", (datetime.now(KST) - timedelta(days=30)).date())
+
 try: default_key = st.secrets.get("GEMINI_API_KEY", "")
 except Exception: default_key = ""
 try: default_gsheet = st.secrets.get("GSHEET_WEBHOOK_URL", DEFAULT_GSHEET_WEBHOOK)
@@ -1128,7 +1154,6 @@ if is_valid_webhook(gsheet_url) and not st.session_state.get("_bm_synced"):
             }
     st.session_state["_bm_synced"] = True
 
-# 구글 시트에 저장된 AI 분석 결과 자동 복원
 if is_valid_webhook(gsheet_url) and not st.session_state.get("_ai_synced"):
     for ar in gs_ai_rows:
         lnk = ar.get("링크") or ar.get("link")
@@ -1143,7 +1168,6 @@ if is_valid_webhook(gsheet_url) and not st.session_state.get("_ai_synced"):
                 pass
     st.session_state["_ai_synced"] = True
 
-# 과거 시트 기록 인덱싱 (단계 급진전 감지용)
 hist_index = []
 for hr in gs_rumors:
     h_stg = hr.get("진행단계", "관심 / 링크")
@@ -1155,8 +1179,8 @@ for hr in gs_rumors:
         "raw": hr,
     })
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V8.3")
-st.caption("원문 해독·우회·수동복붙 · 복수 언론사 통합 AI 교차검증 · AI 분석 결과 시트 자동 저장/복원")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V8.4")
+st.caption("원문 해독·우회·수동복붙 · 복수 매체 통합 AI 교차검증 · AI 분석 시트 저장 · 달력 기준 아카이브/정리")
 
 q_clubs = ["전체", "아스널", "맨시티", "맨유", "리버풀", "첼시", "토트넘", "레알마드리드", "바르셀로나", "바이에른뮌헨"]
 q_cols = st.columns(len(q_clubs))
@@ -1206,7 +1230,6 @@ for item in raw:
 if is_valid_webhook(gsheet_url) and all_enriched:
     gsheet_save_rumors(gsheet_url, all_enriched)
 
-# 정밀 동시 보도 매칭 + 단계 급진전(시트 대비) 감지
 processed = []
 for item in all_enriched:
     if search_query:
@@ -1240,7 +1263,6 @@ for item in all_enriched:
     item["stage_up"] = stage_up
     processed.append(item)
 
-# 통합 검색 시: 루머 지속성(꾸준함) 분석 + 과거 기사 + 타임라인 블로그 표 생성 패널
 if search_query.strip():
     sq = search_query.strip()
     sq_low = sq.lower()
@@ -1302,7 +1324,6 @@ if search_query.strip():
     if sq in st.session_state["timeline_blogs"]:
         render_timeline_blog_table(sq, st.session_state["timeline_blogs"][sq])
 
-# 상단 도구 3열: 1분 브리핑 / 구단 총정리 / 핫 타깃 랭킹
 c_b1, c_b2, c_b3 = st.columns(3)
 with c_b1:
     with st.expander("🗞️ 오늘의 이적시장 1분 브리핑"):
@@ -1359,7 +1380,7 @@ k4.markdown(f'<div class="kpi-card"><div class="kpi-label">⭐ 포스팅 대기�
 st.write("")
 
 tab_all, tab_t1, tab_t2, tab_t3, tab_bm, tab_hist = st.tabs([
-    f"📋 전체 ({len(processed)})", f"🟢 Tier 1 ({t1})", f"🟡 Tier 2 ({t2})", f"🔴 Tier 3 ({t3})", f"⭐ 포스팅 대기함 ({bm_cnt})", f"📚 누적 기록 & AI 아카이브 ({hist_cnt})"
+    f"📋 전체 ({len(processed)})", f"🟢 Tier 1 ({t1})", f"🟡 Tier 2 ({t2})", f"🔴 Tier 3 ({t3})", f"⭐ 포스팅 대기함 ({bm_cnt})", f"📚 누적 기록 & 시트 관리 ({hist_cnt})"
 ])
 
 def render_list(items: list, prefix: str):
@@ -1503,9 +1524,13 @@ with tab_bm:
     render_list(list(st.session_state["bookmarks"].values()), "bm")
 with tab_hist:
     if not is_valid_webhook(gsheet_url):
-        st.info("사이드바 또는 Streamlit Secrets에 구글 시트 웹 앱 URL(`/exec`)을 등록하면 과거 루머와 AI 분석 결과가 자동으로 쌓이고 여기서 검색할 수 있습니다.")
+        st.info("사이드바 또는 Streamlit Secrets에 구글 시트 웹 앱 URL(`/exec`)을 등록하면 과거 루머와 AI 분석 결과가 자동으로 쌓이고 여기서 검색·아카이브 정리를 할 수 있습니다.")
     else:
-        sub_h_rumor, sub_h_ai = st.tabs([f"📰 시트 누적 루머 ({len(gs_rumors)})", f"🤖 시트 저장 AI 분석 ({len(gs_ai_rows)})"])
+        sub_h_rumor, sub_h_ai, sub_h_clean = st.tabs([
+            f"📰 시트 누적 루머 ({len(gs_rumors)})",
+            f"🤖 시트 저장 AI 분석 ({len(gs_ai_rows)})",
+            "🧹 시트 기록 정리 (달력·단일 아카이브)"
+        ])
         with sub_h_rumor:
             hist_q = st.text_input("🔎 누적 기록에서 선수명 / 구단명 / 언론사 검색 (예: 아스널, 살라, 로마노)", key="hist_search")
             h_rows = gs_rumors
@@ -1529,3 +1554,73 @@ with tab_hist:
                     st.markdown(
                         f"- **`{r.get('저장시각','')}`** | `{r.get('모드','')}` | **{r.get('선수명','')}** ({r.get('원소속','')} ➔ **{r.get('영입구단','')}**) | `{r.get('이적료','')}` | `{r.get('진행단계','')}` — [{r.get('헤드라인','')}]({r.get('링크','')})"
                     )
+        with sub_h_clean:
+            st.subheader("📅 달력 기준일 선택 & 시트 기록 정리")
+            st.caption("선택한 기준 날짜보다 **이전**에 보도된 오래된 `루머기록`을 단일 `아카이브` 탭으로 옮기거나 삭제해 대시보드 속도를 쾌적하게 유지합니다. (`포스팅대기함`과 `AI분석`은 기본 보호됩니다.)")
+            qp1, qp2, qp3, qp4 = st.columns(4)
+            if qp1.button("14일 전으로 설정", use_container_width=True):
+                st.session_state["cleanup_cutoff_date"] = (datetime.now(KST) - timedelta(days=14)).date(); st.rerun()
+            if qp2.button("30일 전으로 설정", use_container_width=True):
+                st.session_state["cleanup_cutoff_date"] = (datetime.now(KST) - timedelta(days=30)).date(); st.rerun()
+            if qp3.button("60일 전으로 설정", use_container_width=True):
+                st.session_state["cleanup_cutoff_date"] = (datetime.now(KST) - timedelta(days=60)).date(); st.rerun()
+            if qp4.button("90일 전으로 설정", use_container_width=True):
+                st.session_state["cleanup_cutoff_date"] = (datetime.now(KST) - timedelta(days=90)).date(); st.rerun()
+
+            cc1, cc2 = st.columns(2)
+            with cc1:
+                cutoff_date = st.date_input("📅 정리 기준 날짜 (이 날짜 이전 기록이 대상)", key="cleanup_cutoff_date")
+            with cc2:
+                season_lbl = st.text_input("🏷️ 아카이브 기록용 시즌 라벨", value=default_season_label(), help="단일 '아카이브' 탭의 시즌 열에 함께 저장됩니다.")
+
+            cutoff_dt = datetime(cutoff_date.year, cutoff_date.month, cutoff_date.day, tzinfo=KST)
+            old_rumors = []
+            for r in gs_rumors:
+                dt_r = parse_sheet_dt(r.get("보도시각", "") or r.get("저장시각", ""))
+                if dt_r and dt_r < cutoff_dt:
+                    old_rumors.append(r)
+            old_ai = []
+            for r in gs_ai_rows:
+                dt_a = parse_sheet_dt(r.get("저장시각", ""))
+                if dt_a and dt_a < cutoff_dt:
+                    old_ai.append(r)
+
+            st.info(
+                f"🔍 **정리 대상 미리보기 (`{cutoff_date.strftime('%Y-%m-%d')}` 이전 기록)**\n\n"
+                f"• **`루머기록` 탭 대상:** **{len(old_rumors)}건** (전체 {len(gs_rumors)}건 중)\n\n"
+                f"• **`AI분석` 탭 대상:** **{len(old_ai)}건** (전체 {len(gs_ai_rows)}건 중 · 아래 체크박스를 켜지 않으면 보호됨)"
+            )
+            include_ai = st.checkbox("🤖 `AI분석` 탭의 기준일 이전 기록도 함께 이동/삭제 (기본 해제 = 영구 보호)", value=False)
+
+            act1, act2, act3 = st.columns(3)
+            with act1:
+                st.download_button(
+                    "📥 대상 루머 CSV 백업 저장",
+                    data=make_csv_bytes(old_rumors),
+                    file_name=f"rumors_backup_before_{cutoff_date.strftime('%Y%m%d')}.csv",
+                    mime="text/csv",
+                    disabled=(len(old_rumors) == 0),
+                    use_container_width=True,
+                )
+            with act2:
+                if st.button("📦 단일 '아카이브' 탭으로 이동 (추천)", type="primary", disabled=(len(old_rumors) == 0 and (not include_ai or len(old_ai) == 0)), use_container_width=True):
+                    with st.spinner("구글 시트 '아카이브' 탭으로 이동 및 기존 행 정리 중..."):
+                        res = gsheet_cleanup_records(gsheet_url, "archive_records", cutoff_date.strftime("%Y-%m-%d"), season_lbl, include_ai)
+                        if res:
+                            st.success(f"✅ 아카이브 이동 완료! (루머 {res.get('moved_rumors', 0)}건, AI분석 {res.get('moved_ai', 0)}건 이동)")
+                            time.sleep(1.0)
+                            st.rerun()
+                        else:
+                            st.error("아카이브 이동에 실패했습니다. 파트 3의 최신 Apps Script(Code.gs)가 배포되었는지 확인해 주세요.")
+            with act3:
+                confirm_del = st.checkbox("⚠️ 영구 삭제 확인", key="confirm_perm_del")
+                if st.button("🗑️ 시트에서 완전 삭제", disabled=(not confirm_del or (len(old_rumors) == 0 and (not include_ai or len(old_ai) == 0))), use_container_width=True):
+                    with st.spinner("구글 시트에서 오래된 기록 삭제 중..."):
+                        res = gsheet_cleanup_records(gsheet_url, "delete_records", cutoff_date.strftime("%Y-%m-%d"), "", include_ai)
+                        if res:
+                            st.success(f"🗑️ 완전 삭제 완료! (루머 {res.get('deleted_rumors', 0)}건, AI분석 {res.get('deleted_ai', 0)}건 삭제)")
+                            time.sleep(1.0)
+                            st.rerun()
+                        else:
+                            st.error("삭제 처리에 실패했습니다. 파트 3의 최신 Apps Script(Code.gs)가 배포되었는지 확인해 주세요.")
+# ==================== PART 2 끝 (app.py 완성) ====================
