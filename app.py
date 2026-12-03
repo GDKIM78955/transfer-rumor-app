@@ -50,7 +50,6 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# 1. 1티어 기자 속보 + 유럽 25개 언론사 (28곳)
 FEEDS = {
     "🎙️ 로마노 속보 (Romano)": {"url": "https://news.google.com/rss/search?q=%22Fabrizio+Romano%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "파브리지오 로마노 실시간"},
     "🎙️ 온스테인 속보 (Ornstein)": {"url": "https://news.google.com/rss/search?q=%22David+Ornstein%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "데이비드 온스테인 실시간"},
@@ -177,7 +176,6 @@ EXCLUDE_KW = [
     "world cup", "referee", "var ", "red card", "injury", "injured", "ruled out", "women's", "wsl"
 ]
 
-# 2. Gemini API 호출 (단건 분석 / 1분 브리핑 / 구단 전용 총정리)
 def call_gemini(api_key: str, primary_model: str, prompt: str, json_mode: bool = True):
     fallback = "gemini-3.8-flash" if primary_model == "gemini-3.5-flash-lite" else "gemini-3.5-flash-lite"
     last_err = ""
@@ -240,7 +238,6 @@ def generate_club_roundup(api_key: str, model: str, club_name: str, items: list)
 {lines}"""
     return call_gemini(api_key, model, prompt, False)
 
-# 3. 로고 로드 (드라이브 + 투명 PNG 백업 + 듀얼 로고)
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_gdrive_logos(folder_url: str) -> dict:
     m = re.search(r"folders/([a-zA-Z0-9_-]+)", folder_url)
@@ -318,7 +315,6 @@ def detect_clubs(title_en: str, title_ko: str, glogos: dict):
             found[gk] = (fid, None)
     return [(k, v[0], v[1]) for k, v in found.items()]
 
-# 4. 번역 · RSS 수집 · 기자 감지
 def translate_one(text: str) -> str:
     try:
         r = requests.get("https://translate.googleapis.com/translate_a/single", params={"client":"gtx","sl":"auto","tl":"ko","dt":"t","q":text}, headers=HEADERS, timeout=5)
@@ -352,8 +348,7 @@ def parse_dt(s: str):
     except Exception: return datetime(1970, 1, 1, tzinfo=KST)
 
 def hours_ago(dt: datetime) -> float:
-    if dt.year <= 1970:
-        return 999999.0
+    if dt.year <= 1970: return 999999.0
     return max(0.0, (datetime.now(KST) - dt).total_seconds() / 3600.0)
 
 def rel_time(dt: datetime) -> str:
@@ -413,7 +408,6 @@ def fetch_all(sources, strict: bool):
     res.sort(key=lambda x: x["dt"], reverse=True)
     return res
 
-# 5. 카페용 듀얼 로고 리포트 카드 + 복붙 텍스트
 def build_cafe_post(item: dict, ai: dict = None) -> str:
     tm = TIER_META[item["tier"]]
     if ai:
@@ -499,7 +493,6 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
       <button class="btn" onclick="html2canvas(document.getElementById('{cid}'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='report_{card_idx}.png';a.href=c.toDataURL();a.click();}})">📸 카페용 리포트 이미지(PNG) 저장</button>
     </body></html>""", height=520, scrolling=False)
 
-# 6. 사이드바 & 메인 화면
 st.session_state.setdefault("ai_reports", {})
 st.session_state.setdefault("bookmarks", {})
 st.session_state.setdefault("quick_club", "")
@@ -547,7 +540,6 @@ for i, qc in enumerate(q_clubs):
 with st.spinner("1티어 기자 속보 및 25개 언론사에서 선수 이적 루머를 불러오는 중..."):
     all_raw = fetch_all(selected_sources, strict_mode)
 
-# 시간대별 건수 요약 바
 t_labels = ["전체", "1시간 이내", "3시간 이내", "6시간 이내", "12시간 이내", "24시간 이내"]
 t_cols = st.columns(len(t_labels))
 for i, lbl in enumerate(t_labels):
