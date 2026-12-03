@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V7.4", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V7.5", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
@@ -182,7 +182,6 @@ def get_available_models(api_key: str) -> list:
                 if "generateContent" in m.get("supportedGenerationMethods", [])
                 and "gemini" in m["name"].lower()
             ]
-            # 1순위: 가장 가볍고 한도가 넉넉한 lite 모델, 2순위: 일반 flash 모델
             lite = sorted([m for m in avail if "lite" in m.lower() and "tts" not in m.lower()], reverse=True)
             flash = sorted([m for m in avail if "flash" in m.lower() and "lite" not in m.lower() and "tts" not in m.lower() and "image" not in m.lower()], reverse=True)
             return lite + flash or avail
@@ -203,7 +202,7 @@ def call_gemini(api_key: str, mode: str, prompt: str, json_mode: bool = True):
     last_err = ""
     for m in models[:5]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={api_key.strip()}"
-        cfg = {"temperature": 0.3 if not json_mode else 0.25}
+        cfg = {"temperature": 0.25}
         if json_mode: cfg["responseMimeType"] = "application/json"
         for attempt in range(2):
             try:
@@ -242,31 +241,10 @@ def analyze_article(api_key: str, mode: str, item: dict, body: str):
 언론사: {item['source']} (Tier {item['tier']}) / 원문 제목: {item['title_en']}
 원문 본문: {body if body else '(본문 수집 불가 - 제목 기준 분석)'}
 JSON 키:
-{{"player_name":"핵심 선수 한글명","age_pos":"나이·포지션","from_club":"원소속팀 한글명","to_club":"영입 구단 한글명","fee":"이적료/조건","stage":"확정/오피셜, 협상 임박, 오퍼/협상, 재계약 논의, 관심/링크 중 택1","headline_ko":"카페 제목용 한 줄 요약","summary_points":["팩트1","팩트2","팩트3"],"scout_comment":"전술적 배경 및 성사 가능성 2문장"}}"""
+{{"player_name":"핵심 선수 한글명","age_pos":"나이·포지션","from_club":"원소속팀 한글명","to_club":"영입 구단 한글명","fee":"이적료/조건","stage":"확정/오피셜, 협상 임박, 오퍼/협상, 재계약 논의, 관심/링크 중 택1","headline_ko":"블로그·카페 제목용 한 줄 요약","title_alt":"블로그 클릭용 제목 후보 2","summary_points":["핵심 팩트 1줄","핵심 팩트 1줄","핵심 팩트 1줄"],"scout_comment":"공신력 및 관전 포인트 1~2문장","hashtags":"#해외축구 #이적시장 #선수명 #구단명 등 6개"}}"""
     res, used, err = call_gemini(api_key, mode, prompt, True)
     if res: res["_used_model"] = used
     return res, err
-
-def generate_blog_post(api_key: str, mode: str, item: dict, body: str):
-    j_str = item["journalist"]["name"] if item["journalist"] else "현지 취재진"
-    prompt = f"""당신은 핵심만 깔끔하게 정리하는 유럽 축구 전문 블로거입니다.
-아래 기사 원문을 바탕으로 네이버 블로그·티스토리에 바로 복붙하기 좋은 **요약형 블로그 포스팅**을 작성해 주세요.
-장황한 설명은 빼고, 독자가 30초 안에 핵심을 파악할 수 있게 간결하고 읽기 쉽게 작성하세요.
-
-[기사 정보]
-- 언론사: {item['source']} (공신력 Tier {item['tier']}) / 기자: {j_str}
-- 진행 단계: {item['stage']} / 이적료: {item['fee']}
-- 원문 제목: {item['title_en']}
-- 원문 본문: {body if body else '(본문 수집 불가 - 제목 기준 작성)'}
-
-[구성 - 간결하게]
-1. 📌 블로그 제목 추천 2개
-2. ⚽ 한눈에 보는 요약 (2줄 인트로)
-3. 📋 핵심 팩트 정리 (불릿 포인트 3~4개, 각 1~2줄)
-4. 💡 공신력(Tier {item['tier']}) & 관전 포인트 (2~3줄)
-5. 💬 한 줄 마무리 + 원문 출처({item['link']})
-6. 🏷️ 핵심 해시태그 8개"""
-    return call_gemini(api_key, mode, prompt, False)
 
 def generate_briefing(api_key: str, mode: str, items: list):
     top = [x for x in items if x["tier"] in (1, 2)][:10]
@@ -462,13 +440,73 @@ def build_cafe_post(item: dict, ai: dict = None) -> str:
     tm = TIER_META[item["tier"]]
     if ai:
         pts = "\n".join([f"• {p}" for p in ai.get("summary_points", [])])
+        tags = ai.get("hashtags") or f"#해외축구 #이적시장 #{ai.get('player_name','').replace(' ','')} #{ai.get('to_club','').replace(' ','')}"
         return (
             f"[{ai.get('stage', item['stage'])}] {ai.get('player_name')} ({ai.get('from_club')} ➔ {ai.get('to_club')})\n"
             f"📌 {ai.get('headline_ko')}\n\n- 신뢰도: {tm['short']} ({item['source']})\n- 이적료/조건: {ai.get('fee')}\n"
-            f"- 핵심 요약:\n{pts}\n\n💡 관전 포인트: {ai.get('scout_comment')}\n🔗 원문: {item['link']}\n\n"
-            f"#해외축구 #이적시장 #{ai.get('player_name','').replace(' ','')} #{ai.get('to_club','').replace(' ','')}"
+            f"- 핵심 요약:\n{pts}\n\n💡 관전 포인트: {ai.get('scout_comment')}\n🔗 원문: {item['link']}\n\n{tags}"
         )
     return f"[{item['stage']}] {item['title_ko']}\n- 신뢰도: {tm['short']} ({item['source']})\n- 원문: {item['link']}"
+
+def render_blog_table(item: dict, ai: dict, card_idx: str):
+    tm = TIER_META[item["tier"]]
+    p_name = ai.get("player_name", "선수명")
+    age_pos = ai.get("age_pos", "포지션 미상")
+    f_club, t_club = ai.get("from_club", "원소속팀"), ai.get("to_club", "영입구단")
+    fee_v, stg_v = ai.get("fee", item["fee"]), ai.get("stage", item["stage"])
+    head1 = ai.get("headline_ko", item["title_ko"])
+    head2 = ai.get("title_alt", f"[{stg_v}] {p_name}, {t_club} 이적설 핵심 정리")
+    pts = ai.get("summary_points", [])
+    cmt = ai.get("scout_comment", tm["comment"])
+    tags = ai.get("hashtags") or f"#해외축구 #이적시장 #{p_name.replace(' ','')} #{t_club.replace(' ','')}"
+    j_str = item["journalist"]["name"] if item["journalist"] else "현지 취재진"
+
+    pts_li = "".join([f"<li style='margin-bottom:4px;'>{html.escape(p)}</li>" for p in pts])
+    bid = f"bt-{card_idx}"
+    components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+    <style>
+      body{{margin:0;padding:4px;background:transparent;font-family:-apple-system,BlinkMacSystemFont,"Malgun Gothic",sans-serif;}}
+      .wrap{{background:#ffffff;color:#1e293b;border-radius:12px;padding:18px;border:1px solid #cbd5e1;}}
+      .btn{{margin-top:10px;background:#10b981;color:#fff;border:none;border-radius:8px;padding:9px 16px;font-size:13px;font-weight:800;cursor:pointer;}}
+      .msg{{margin-left:10px;font-size:12px;color:#10b981;font-weight:700;}}
+    </style></head><body>
+      <div id="{bid}" class="wrap">
+        <p style="font-size:13px;color:#64748b;margin:0 0 8px 0;">📌 <b>추천 제목 1:</b> {html.escape(head1)}<br>📌 <b>추천 제목 2:</b> {html.escape(head2)}</p>
+        <table style="width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0 14px 0;border:1px solid #cbd5e1;">
+          <tbody>
+            <tr><th style="width:24%;background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">⚽ 선수</th><td style="padding:8px 10px;border:1px solid #cbd5e1;"><b>{html.escape(p_name)}</b> ({html.escape(age_pos)})</td></tr>
+            <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">🔄 이적 경로</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{html.escape(f_club)} ➔ <b>{html.escape(t_club)}</b></td></tr>
+            <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">💰 이적료/조건</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{html.escape(fee_v)}</td></tr>
+            <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">📌 진행 단계</th><td style="padding:8px 10px;border:1px solid #cbd5e1;"><b>{html.escape(stg_v)}</b></td></tr>
+            <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">🛡️ 공신력/출처</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{html.escape(tm['short'])} ({html.escape(item['source'])} / {html.escape(j_str)})</td></tr>
+          </tbody>
+        </table>
+        <p style="font-size:14px;font-weight:800;margin:0 0 6px 0;">📋 핵심 3줄 요약</p>
+        <ul style="margin:0 0 12px 0;padding-left:18px;font-size:13.5px;line-height:1.55;">{pts_li}</ul>
+        <p style="font-size:13.5px;background:#f8fafc;padding:10px 12px;border-left:4px solid {tm['color']};margin:0 0 10px 0;">💡 <b>관전 포인트:</b> {html.escape(cmt)}</p>
+        <p style="font-size:12px;color:#64748b;margin:0;">🔗 원문 출처: {html.escape(item['link'])}<br>{html.escape(tags)}</p>
+      </div>
+      <div>
+        <button class="btn" onclick="copyBlogTable()">📋 네이버 블로그·티스토리에 표 그대로 복사</button>
+        <span id="msg-{bid}" class="msg"></span>
+      </div>
+      <script>
+        async function copyBlogTable() {{
+          const el = document.getElementById('{bid}');
+          try {{
+            const htmlBlob = new Blob([el.innerHTML], {{ type: 'text/html' }});
+            const textBlob = new Blob([el.innerText], {{ type: 'text/plain' }});
+            await navigator.clipboard.write([new ClipboardItem({{ 'text/html': htmlBlob, 'text/plain': textBlob }})]);
+            document.getElementById('msg-{bid}').innerText = '✅ 복사 완료! 블로그 에디터에 Ctrl+V 하세요.';
+          }} catch (e) {{
+            const r = document.createRange(); r.selectNode(el);
+            const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+            document.execCommand('copy'); s.removeAllRanges();
+            document.getElementById('msg-{bid}').innerText = '✅ 복사 완료! 블로그 에디터에 Ctrl+V 하세요.';
+          }}
+        }}
+      </script>
+    </body></html>""", height=430, scrolling=True)
 
 def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: dict = None):
     tm = TIER_META[item["tier"]]; accent = tm["color"]
@@ -578,7 +616,6 @@ def render_blog_thumb(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: d
     </body></html>""", height=395, scrolling=False)
 
 st.session_state.setdefault("ai_reports", {})
-st.session_state.setdefault("blog_posts", {})
 st.session_state.setdefault("bookmarks", {})
 st.session_state.setdefault("quick_club", "")
 st.session_state.setdefault("time_filter", "전체")
@@ -633,8 +670,8 @@ with st.sidebar:
         if auto_refresh: st.session_state["next_refresh_ts"] = time.time() + 600
         st.rerun()
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V7.4")
-st.caption("1티어 기자 속보 + 25개 언론사 · 기본 lite 자동선택 · 블로그 요약 원고 · 카운트다운 자동갱신 · 포스팅 대기함")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V7.5")
+st.caption("1티어 기자 속보 + 25개 언론사 · 블로그 표 요약(원클릭 복사) · 카운트다운 자동갱신 · 포스팅 대기함")
 
 q_clubs = ["전체", "아스널", "맨시티", "맨유", "리버풀", "첼시", "토트넘", "레알마드리드", "바르셀로나", "바이에른뮌헨"]
 q_cols = st.columns(len(q_clubs))
@@ -755,32 +792,27 @@ def render_list(items: list, prefix: str):
                     f'<div class="rumor-meta">🌐 {html.escape(item["title_en"])} &nbsp;|&nbsp; 💰 {html.escape(item["fee"])} &nbsp;|&nbsp; 🕒 {item["rel_time"]} &nbsp;|&nbsp; '
                     f'<a href="{item["link"]}" target="_blank">원문 보기 ↗</a></div></div>', unsafe_allow_html=True
                 )
-            with st.expander("✍️ 블로그 요약 원고 & 카페 리포트 생성"):
-                sub_blog, sub_cafe = st.tabs(["📝 블로그 요약 원고 (텍스트 + 썸네일)", "🎨 카페용 스카우팅 리포트 (PNG + 요약)"])
+            with st.expander("✍️ 블로그 표 요약 & 카페 리포트 생성"):
+                if st.button("✨ 원문 읽고 AI 요약 생성 (블로그 표 + 카페 리포트 동시 완성)", key=f"ai_{prefix}_{idx}", type="primary"):
+                    if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
+                    else:
+                        with st.spinner("원문 본문 분석 중..."):
+                            body = fetch_article_body(item["link"], item["summary_rss"])
+                            ai_res, err = analyze_article(gemini_key, ai_mode, item, body)
+                            if ai_res: st.session_state["ai_reports"][rk] = ai_res
+                            else: st.error(f"AI 분석 실패 ({err})")
+                ai_data = st.session_state["ai_reports"].get(rk)
+                sub_blog, sub_cafe = st.tabs(["📝 블로그용 표 요약 (복붙용)", "🎨 카페용 스카우팅 리포트 (PNG + 요약)"])
                 with sub_blog:
-                    if st.button("✍️ 원문 읽고 블로그 요약 포스팅 작성", key=f"blog_{prefix}_{idx}", type="primary"):
-                        if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
-                        else:
-                            with st.spinner("블로그 요약 원고 작성 중..."):
-                                body = fetch_article_body(item["link"], item["summary_rss"])
-                                b_res, _, b_err = generate_blog_post(gemini_key, ai_mode, item, body)
-                                if b_res: st.session_state["blog_posts"][rk] = b_res
-                                else: st.error(f"블로그 작성 실패 ({b_err})")
-                    if rk in st.session_state["blog_posts"]:
-                        st.caption("📋 아래 원고를 복사해 네이버 블로그·티스토리에 바로 붙여넣으세요.")
-                        st.code(st.session_state["blog_posts"][rk], language=None)
+                    if ai_data:
+                        render_blog_table(item, ai_data, f"{prefix}_{idx}")
+                        st.caption("📋 일반 텍스트 버전 (모바일·메모장용)")
+                        st.code(build_cafe_post(item, ai_data), language=None)
+                    else:
+                        st.info("위의 [✨ 원문 읽고 AI 요약 생성] 버튼을 누르면 블로그에 바로 붙여넣을 수 있는 깔끔한 표가 만들어집니다.")
                     if st.checkbox("🖼️ 블로그 대표 썸네일 PNG도 같이 만들기 (선택)", key=f"th_chk_{prefix}_{idx}"):
-                        render_blog_thumb(item, l_bytes, f"{prefix}_{idx}", gdrive_logos, st.session_state["ai_reports"].get(rk))
+                        render_blog_thumb(item, l_bytes, f"{prefix}_{idx}", gdrive_logos, ai_data)
                 with sub_cafe:
-                    if st.button("✨ 원문 읽고 카페 리포트 & 본문 동시 생성", key=f"ai_{prefix}_{idx}", type="primary"):
-                        if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
-                        else:
-                            with st.spinner("원문 본문 분석 중..."):
-                                body = fetch_article_body(item["link"], item["summary_rss"])
-                                ai_res, err = analyze_article(gemini_key, ai_mode, item, body)
-                                if ai_res: st.session_state["ai_reports"][rk] = ai_res
-                                else: st.error(f"AI 분석 실패 ({err})")
-                    ai_data = st.session_state["ai_reports"].get(rk)
                     render_visual_card(item, l_bytes, f"{prefix}_{idx}", gdrive_logos, ai_data)
                     st.caption("📋 이미지 아래에 바로 붙여넣을 카페 게시글 텍스트")
                     st.code(build_cafe_post(item, ai_data), language=None)
