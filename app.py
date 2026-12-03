@@ -17,7 +17,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V5.1", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V5.2", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
@@ -160,10 +160,9 @@ EXCLUDE_KEYWORDS = [
 ]
 
 # =====================================================================
-# 2. 원문 기사 본문 스크래핑 + Gemini Flash-Lite 심층 분석
+# 2. 원문 기사 본문 스크래핑 + Gemini 최신 모델 심층 분석
 # =====================================================================
 def fetch_article_body(url: str, fallback_summary: str = "") -> str:
-    """실제 기사 링크에 접속해 본문 텍스트 추출 (차단 시 RSS 요약문 사용)"""
     try:
         res = requests.get(url, headers=HEADERS, timeout=8)
         if res.status_code == 200:
@@ -181,9 +180,8 @@ def fetch_article_body(url: str, fallback_summary: str = "") -> str:
     return clean_fallback[:2000]
 
 def analyze_article_with_gemini(api_key: str, primary_model: str, item: dict, article_body: str):
-    """Gemini API로 원문 분석 (1차 모델 한도 초과 시 백업 모델 자동 전환)"""
     models_to_try = [primary_model]
-    fallback_model = "gemini-2.5-flash" if primary_model == "gemini-2.5-flash-lite" else "gemini-2.5-flash-lite"
+    fallback_model = "gemini-3.8-flash" if primary_model == "gemini-3.5-flash-lite" else "gemini-3.5-flash-lite"
     models_to_try.append(fallback_model)
 
     prompt = f"""
@@ -226,7 +224,7 @@ def analyze_article_with_gemini(api_key: str, primary_model: str, item: dict, ar
                 return parsed, None
             elif res.status_code == 429:
                 last_err = f"{model_name} 무료 한도 초과 (429)"
-                continue  # 백업 모델로 자동 재시도
+                continue
             else:
                 last_err = f"{model_name} 오류 ({res.status_code})"
         except Exception as e:
@@ -235,7 +233,7 @@ def analyze_article_with_gemini(api_key: str, primary_model: str, item: dict, ar
     return None, last_err
 
 # =====================================================================
-# 3. 구글 드라이브 로고 + 번역 + RSS 수집
+# 3. 구글 드라이브 로고 로딩 복구 + 투명화 + 번역 + RSS 수집
 # =====================================================================
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_gdrive_logos(folder_url: str) -> dict:
@@ -260,12 +258,16 @@ def load_gdrive_logos(folder_url: str) -> dict:
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def get_transparent_logo_bytes(file_id: str):
-    urls = [f"https://drive.google.com/uc?export=download&id={file_id}", f"https://lh3.googleusercontent.com/d/{file_id}=s256"]
+    urls = [
+        f"https://lh3.googleusercontent.com/d/{file_id}=s256",
+        f"https://drive.google.com/thumbnail?id={file_id}&sz=w200",
+        f"https://drive.google.com/uc?export=download&id={file_id}",
+    ]
     img = None
     for url in urls:
         try:
             res = requests.get(url, headers=HEADERS, timeout=8)
-            if res.status_code == 200 and "image" in res.headers.get("Content-Type", ""):
+            if res.status_code == 200:
                 img = Image.open(io.BytesIO(res.content)).convert("RGBA")
                 break
         except Exception:
@@ -445,7 +447,6 @@ def render_visual_cafe_report(item: dict, logo_bytes, card_idx: str, ai_data: di
     accent = t_meta["color"]
     journo_str = f"{item['journalist']['name']}" if item["journalist"] else "현지 취재진"
 
-    # AI 원문 분석 결과가 있으면 선수명·원소속팀·영입구단·핵심요약 자동 채움
     if ai_data:
         player_name = ai_data.get("player_name", "선수명 확인 필요")
         age_pos = ai_data.get("age_pos", "포지션 정보")
@@ -464,7 +465,7 @@ def render_visual_cafe_report(item: dict, logo_bytes, card_idx: str, ai_data: di
         fee_val = item["fee"]
         stage_val = item["stage"]
         headline = item["title_en"]
-        points_html = f"<li>상단 [✨ AI 원문 분석] 버튼을 누르면 기사 본문을 읽어 선수명·이적료·핵심 팩트를 자동으로 채워줍니다.</li>"
+        points_html = "<li>상단 [✨ AI 원문 분석] 버튼을 누르면 기사 본문을 읽어 선수명·이적료·핵심 팩트를 자동으로 채워줍니다.</li>"
         comment = t_meta["comment"]
         clubs_str = " · ".join([c[0] for c in item["clubs"]]) if item["clubs"] else "유럽 이적시장"
         route_badge = f"🏟️ {html.escape(clubs_str)}"
@@ -566,7 +567,7 @@ if "ai_reports" not in st.session_state:
 with st.sidebar:
     st.header("🤖 AI 원문 분석 설정")
     gemini_key = st.text_input("🔑 Gemini API 키 (무료)", type="password", help="Google AI Studio에서 무료 발급. 버튼을 누른 기사 1건만 분석합니다.")
-    ai_model = st.selectbox("⚡ 기본 AI 모델 (한도 초과 시 자동 전환)", ["gemini-2.5-flash-lite", "gemini-2.5-flash"], index=0)
+    ai_model = st.selectbox("⚡ 기본 AI 모델 (한도 초과 시 자동 전환)", ["gemini-3.5-flash-lite", "gemini-3.8-flash"], index=0)
 
     st.divider()
     st.header("⚙️ 대시보드 필터")
@@ -585,8 +586,8 @@ with st.sidebar:
         st.session_state["ko_cache"] = {}
         st.rerun()
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V5.1")
-st.caption("무료 수집·번역(한도 0 소모) · 선택한 기사만 원문 본문 AI 심층 분석(Flash-Lite 기본) · 카페용 PNG 리포트")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V5.2")
+st.caption("무료 수집·번역(한도 0 소모) · 선택한 기사만 원문 본문 AI 심층 분석 · 카페용 PNG 리포트")
 
 with st.spinner("25개 해외 언론사에서 선수 이적 루머만 선별하는 중..."):
     raw_rumors = fetch_all_rumors(selected_sources, strict_mode)
@@ -650,7 +651,7 @@ def render_rumor_cards(items: list, prefix: str):
 
                 with st.expander("🎨 카페용 리포트 카드 (원문 AI 분석 & PNG 저장)"):
                     report_key = item["link"]
-                    if st.button("✨ 기사 원문 읽고 AI 리포트 생성 (Flash-Lite)", key=f"ai_btn_{prefix}_{idx}", type="primary"):
+                    if st.button("✨ 기사 원문 읽고 AI 리포트 생성", key=f"ai_btn_{prefix}_{idx}", type="primary"):
                         if not gemini_key:
                             st.warning("왼쪽 사이드바 맨 위에 Gemini API 키를 입력해 주세요.")
                         else:
