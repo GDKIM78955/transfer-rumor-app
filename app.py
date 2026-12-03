@@ -408,7 +408,7 @@ def resolve_real_url(url: str) -> str:
     try:
         padded = article_id + "=" * (-len(article_id) % 4)
         raw_bytes = base64.urlsafe_b64decode(padded)
-        m_http = re.search(rb"https?://[^\x00-\x1f\x7f-\xff\"'<>\\s]+", raw_bytes)
+        m_http = re.search(rb"https?://[^\x00-\x1f\x7f-\xff\"'<>\s]+", raw_bytes)
         if m_http:
             cand = m_http.group(0).decode("utf-8", errors="ignore")
             if "news.google.com" not in cand and not cand.startswith("https://lh"):
