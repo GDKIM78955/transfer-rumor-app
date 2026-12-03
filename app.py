@@ -3,6 +3,7 @@ from collections import deque, Counter
 from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone, timedelta
+from urllib.parse import urlparse
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -11,11 +12,16 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V8.2", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V8.3", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 DEFAULT_GSHEET_WEBHOOK = "https://script.google.com/macros/s/AKfycbxzhNx1tPk9VwMvYO0kt-0SiOYPULcaScyba8IRjgsd9z2nQlveNxXvtme79xcfE2-ZQQ/exec"
-HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-GB,en;q=0.9,ko;q=0.8",
+    "Referer": "https://www.google.com/",
+}
 KST = timezone(timedelta(hours=9))
 
 TIME_FILTERS = {"전체": None, "1시간 이내": 1, "3시간 이내": 3, "6시간 이내": 6, "12시간 이내": 12, "24시간 이내": 24}
@@ -41,6 +47,7 @@ st.markdown("""
 .badge-stage { background: rgba(6,182,212,0.15); color: #06b6d4; border-radius: 6px; padding: 2px 8px; font-weight: 700; }
 .badge-hot { background: rgba(249,115,22,0.18); color: #fb923c; border: 1px solid rgba(249,115,22,0.45); border-radius: 6px; padding: 2px 8px; font-weight: 800; }
 .badge-up { background: rgba(236,72,153,0.18); color: #f472b6; border: 1px solid rgba(236,72,153,0.45); border-radius: 6px; padding: 2px 8px; font-weight: 800; }
+.badge-ai { background: rgba(14,165,233,0.18); color: #38bdf8; border: 1px solid rgba(14,165,233,0.45); border-radius: 6px; padding: 2px 8px; font-weight: 800; }
 .rumor-title { font-size: 1.1rem; font-weight: 700; margin: 4px 0 6px 0; line-height: 1.45; }
 .rumor-meta { font-size: 0.82rem; opacity: 0.75; }
 .tier-bar-1 { border-left: 5px solid #10b981; padding-left: 14px; }
@@ -246,6 +253,12 @@ TOPIC_STOPWORDS = {
     "euros", "million", "pound", "pounds", "ready", "plan", "plans", "open", "push", "eyes"
 }
 
+BLOCK_MARKERS = (
+    "access denied", "just a moment", "verify you are human", "enable javascript",
+    "checking your browser", "subscribe to continue", "403 forbidden", "captcha",
+    "cloudflare", "please turn on javascript", "automated access"
+)
+
 def clean_headline(title_en: str) -> str:
     t = re.sub(r"\s+[-|–—]\s+[^-|–—]+$", "", title_en or "")
     t = re.sub(r"^[A-Za-z0-9\s.'-]+:\s+", "", t)
@@ -268,19 +281,19 @@ def is_valid_webhook(url: str) -> bool:
 
 @st.cache_data(ttl=120, show_spinner=False)
 def gsheet_load(url: str):
-    if not is_valid_webhook(url): return {"rumors": [], "bookmarks": []}
+    if not is_valid_webhook(url): return {"rumors": [], "bookmarks": [], "ai_reports": []}
     try:
         r = requests.get(url.strip(), timeout=12)
         if r.status_code == 200:
             d = r.json()
             if isinstance(d, dict) and d.get("status") == "ok": return d
     except Exception: pass
-    return {"rumors": [], "bookmarks": []}
+    return {"rumors": [], "bookmarks": [], "ai_reports": []}
 
 def gsheet_post(url: str, payload: dict):
     if not is_valid_webhook(url): return None
     try:
-        r = requests.post(url.strip(), json=payload, timeout=12)
+        r = requests.post(url.strip(), json=payload, timeout=15)
         if r.status_code == 200: return r.json()
     except Exception: pass
     return None
@@ -306,6 +319,35 @@ def gsheet_save_rumors(url: str, items: list):
         return res.get("added", 0)
     return 0
 
+def gsheet_save_ai_report(url: str, item: dict, ai: dict) -> bool:
+    if not is_valid_webhook(url) or not item.get("link") or not isinstance(ai, dict):
+        return False
+    mode_lbl = f"통합분석({len(ai.get('merged_sources', []))}개 매체)" if ai.get("is_multi") else "단일분석"
+    sources_str = ", ".join(ai.get("merged_sources", [])) if ai.get("is_multi") else item.get("source", "")
+    payload = {
+        "action": "save_ai_report",
+        "item": {
+            "saved_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M KST"),
+            "mode": mode_lbl,
+            "tier": f"Tier {item.get('tier', '')}",
+            "sources": sources_str,
+            "player_name": s_str(ai.get("player_name")),
+            "from_club": s_str(ai.get("from_club")),
+            "to_club": s_str(ai.get("to_club")),
+            "fee": s_str(ai.get("fee"), item.get("fee", "")),
+            "stage": s_str(ai.get("stage"), item.get("stage", "")),
+            "headline_ko": s_str(ai.get("headline_ko"), item.get("title_ko", "")),
+            "extract_meta": s_str(ai.get("_extract_meta")),
+            "link": item["link"],
+            "report_json": json.dumps(ai, ensure_ascii=False),
+        }
+    }
+    res = gsheet_post(url, payload)
+    if res and res.get("status") == "ok":
+        gsheet_load.clear()
+        return True
+    return False
+
 @st.cache_data(ttl=1800, show_spinner=False)
 def get_available_models(api_key: str) -> list:
     try:
@@ -329,7 +371,7 @@ def call_gemini(api_key: str, mode: str, prompt: str, json_mode: bool = True):
         if json_mode: cfg["responseMimeType"] = "application/json"
         for attempt in range(2):
             try:
-                r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": cfg}, timeout=25)
+                r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": cfg}, timeout=30)
                 if r.status_code == 200:
                     txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
                     return (json.loads(txt) if json_mode else txt), m, None
@@ -343,18 +385,196 @@ def call_gemini(api_key: str, mode: str, prompt: str, json_mode: bool = True):
                 last_err = str(e); break
     return None, None, last_err
 
-def fetch_article_body(url: str, fallback: str = "") -> str:
+# ================= 원문 URL 해독 & 3단계 본문 추출 엔진 (V8.3) =================
+@st.cache_data(ttl=3600, show_spinner=False)
+def resolve_real_url(url: str) -> str:
+    if not url: return url
+    if "news.google.com" not in url:
+        return url
+    # 1) 기사 토큰 추출
+    parsed = urlparse(url)
+    parts = [p for p in parsed.path.split("/") if p]
+    article_id = ""
+    for marker in ("articles", "read"):
+        if marker in parts:
+            idx = parts.index(marker)
+            if idx + 1 < len(parts):
+                article_id = parts[idx + 1]
+                break
+    if not article_id:
+        return url
+
+    # 2) 구형 Google News Base64 Protobuf 해독 시도
     try:
-        r = requests.get(url, headers=HEADERS, timeout=8)
+        padded = article_id + "=" * (-len(article_id) % 4)
+        raw_bytes = base64.urlsafe_b64decode(padded)
+        m_http = re.search(rb"https?://[^\x00-\x1f\x7f-\xff\"'<>\\s]+", raw_bytes)
+        if m_http:
+            cand = m_http.group(0).decode("utf-8", errors="ignore")
+            if "news.google.com" not in cand and not cand.startswith("https://lh"):
+                return cand
+    except Exception:
+        pass
+
+    # 3) 신형 Google News batchexecute (Fbv4je) 해독 시도
+    try:
+        sess = requests.Session()
+        page_url = f"https://news.google.com/articles/{article_id}"
+        r = sess.get(page_url, headers=HEADERS, timeout=8)
         if r.status_code == 200:
             soup = BeautifulSoup(r.text, "html.parser")
-            for t in soup(["script", "style", "nav", "header", "footer", "aside"]): t.decompose()
-            ps = [p.get_text(" ", strip=True) for p in soup.find_all("p") if len(p.get_text(" ", strip=True)) > 40]
-            if len("\n".join(ps)) > 150: return "\n".join(ps)[:4000]
-    except Exception: pass
-    return re.sub(r"<[^>]+>", " ", fallback or "").strip()[:2000]
+            cwiz = soup.find("c-wiz")
+            sig = cwiz.get("data-n-a-sg") if cwiz else None
+            ts = cwiz.get("data-n-a-ts") if cwiz else None
+            if not (sig and ts):
+                m_sig = re.search(r'data-n-a-sg="([^"]+)"', r.text)
+                m_ts = re.search(r'data-n-a-ts="(\d+)"', r.text)
+                sig = m_sig.group(1) if m_sig else None
+                ts = m_ts.group(1) if m_ts else None
+            if sig and ts:
+                inner = json.dumps([
+                    "garturlreq",
+                    [["X", "X", ["X", "X"], None, None, 1, 1, "US:en", None, 1, None, None, None, None, None, 0, 1],
+                     "X", "X", 1, [1, 1, 1], 1, 1, None, 0, 0, None, 0],
+                    article_id, int(ts), sig
+                ])
+                payload = {"f.req": json.dumps([[["Fbv4je", inner, None, "generic"]]])}
+                r2 = sess.post(
+                    "https://news.google.com/_/DotsSplashUi/data/batchexecute",
+                    data=payload,
+                    headers={"Content-Type": "application/x-www-form-urlencoded;charset=utf-8", "User-Agent": HEADERS["User-Agent"]},
+                    timeout=8,
+                )
+                if r2.status_code == 200:
+                    for line in r2.text.splitlines():
+                        if "garturlres" in line:
+                            try:
+                                outer = json.loads(line)
+                                decoded_inner = json.loads(outer[0][2])
+                                if isinstance(decoded_inner, list) and len(decoded_inner) > 1 and str(decoded_inner[1]).startswith("http"):
+                                    return str(decoded_inner[1])
+                            except Exception:
+                                m_u = re.search(r'\\"(https?://[^\\"]+)\\"', line)
+                                if m_u and "news.google.com" not in m_u.group(1):
+                                    return m_u.group(1)
+    except Exception:
+        pass
 
-def analyze_article(api_key: str, mode: str, item: dict, body: str):
+    # 4) 최종 리다이렉트 추적 폴백
+    try:
+        r3 = requests.get(url, headers=HEADERS, timeout=6, allow_redirects=True)
+        if r3.url and "news.google.com" not in r3.url:
+            return r3.url
+    except Exception:
+        pass
+    return url
+
+def _is_blocked_text(txt: str) -> bool:
+    low = (txt or "").lower()
+    if len(low.strip()) < 180:
+        return True
+    hit = sum(1 for m in BLOCK_MARKERS if m in low)
+    return hit >= 2 or (hit >= 1 and len(low) < 600)
+
+def _extract_json_ld_body(soup: BeautifulSoup) -> str:
+    def _walk(obj):
+        if isinstance(obj, dict):
+            if isinstance(obj.get("articleBody"), str) and len(obj["articleBody"]) > 200:
+                return obj["articleBody"]
+            for v in obj.values():
+                res = _walk(v)
+                if res: return res
+        elif isinstance(obj, list):
+            for it in obj:
+                res = _walk(it)
+                if res: return res
+        return ""
+    for sc in soup.find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(sc.string or "")
+            body = _walk(data)
+            if body:
+                return html.unescape(re.sub(r"\s+", " ", body)).strip()
+        except Exception:
+            continue
+    return ""
+
+def _extract_html_text(raw_html: str) -> str:
+    soup = BeautifulSoup(raw_html, "html.parser")
+    ld_body = _extract_json_ld_body(soup)
+    if len(ld_body) >= 300:
+        return ld_body[:5000]
+    for t in soup(["script", "style", "nav", "header", "footer", "aside", "form", "noscript", "figure"]):
+        t.decompose()
+    container = (
+        soup.find("article")
+        or soup.find(attrs={"itemprop": "articleBody"})
+        or soup.find("main")
+        or soup
+    )
+    ps = []
+    for p in container.find_all("p"):
+        tx = p.get_text(" ", strip=True)
+        if len(tx) > 38 and not any(k in tx.lower() for k in ("cookie", "subscribe", "sign up for", "all rights reserved", "privacy policy")):
+            ps.append(tx)
+    joined = "\n".join(ps)
+    if len(joined) < 200 and container is not soup:
+        ps2 = [p.get_text(" ", strip=True) for p in soup.find_all("p") if len(p.get_text(" ", strip=True)) > 38]
+        joined = "\n".join(ps2)
+    return joined[:5000]
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def fetch_article_body_enhanced(url: str, fallback: str = "") -> dict:
+    real_url = resolve_real_url(url)
+    gnews_decoded = (real_url != url)
+
+    # 1단계: 직접 요청 (JSON-LD + 본문 태그)
+    try:
+        r = requests.get(real_url, headers=HEADERS, timeout=9)
+        if r.status_code == 200 and r.text:
+            txt = _extract_html_text(r.text)
+            if not _is_blocked_text(txt):
+                tag = "구글뉴스 해독 → 직접 추출" if gnews_decoded else "직접 추출"
+                return {"text": txt[:4500], "method": tag, "real_url": real_url, "ok": True, "chars": len(txt)}
+    except Exception:
+        pass
+
+    # 2단계: Jina Reader 우회 추출 (JS 렌더링·403 차단 우회)
+    try:
+        jr = requests.get(
+            f"https://r.jina.ai/{real_url}",
+            headers={"User-Agent": HEADERS["User-Agent"], "X-Return-Format": "text"},
+            timeout=14,
+        )
+        if jr.status_code == 200 and jr.text:
+            cleaned = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", jr.text)
+            cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
+            lines = [ln.strip() for ln in cleaned.splitlines() if len(ln.strip()) > 35 and not ln.strip().startswith(("URL Source:", "Markdown Content:", "Published Time:"))]
+            j_txt = "\n".join(lines)[:4500]
+            if not _is_blocked_text(j_txt):
+                tag = "구글뉴스 해독 → 우회 추출(Jina)" if gnews_decoded else "우회 추출(Jina)"
+                return {"text": j_txt, "method": tag, "real_url": real_url, "ok": True, "chars": len(j_txt)}
+    except Exception:
+        pass
+
+    # 3단계: Wayback Machine 아카이브 우회
+    try:
+        wb = requests.get(f"https://archive.org/wayback/available?url={real_url}", timeout=4).json()
+        snap = wb.get("archived_snapshots", {}).get("closest", {})
+        if snap.get("available") and snap.get("url"):
+            wr = requests.get(snap["url"], headers=HEADERS, timeout=9)
+            if wr.status_code == 200:
+                w_txt = _extract_html_text(wr.text)
+                if not _is_blocked_text(w_txt):
+                    return {"text": w_txt[:4500], "method": "아카이브 우회(Wayback)", "real_url": real_url, "ok": True, "chars": len(w_txt)}
+    except Exception:
+        pass
+
+    # 4단계: 폴백 (RSS 요약)
+    fb_txt = re.sub(r"<[^>]+>", " ", fallback or "").strip()[:2000]
+    return {"text": fb_txt, "method": "원문 차단/실패 (RSS 요약 사용)", "real_url": real_url, "ok": False, "chars": len(fb_txt)}
+
+def analyze_article(api_key: str, mode: str, item: dict, body: str, extract_meta: str = ""):
     prompt = f"""유럽 축구 이적시장 전문 애널리스트로서 아래 기사 원문을 읽고 단일 JSON 객체({{...}})로만 응답하세요.
 언론사: {item['source']} (Tier {item['tier']}) / 원문 제목: {item['title_en']}
 원문 본문: {body if body else '(본문 수집 불가 - 제목 기준 분석)'}
@@ -364,8 +584,51 @@ JSON 키(모든 값은 빈 문자열이나 문자열로 채우세요):
     if isinstance(res, list) and res and isinstance(res[0], dict): res = res[0]
     if isinstance(res, dict):
         res["_used_model"] = used
+        res["_extract_meta"] = extract_meta
+        res["is_multi"] = False
         return res, err
     return None, err or "AI 응답 형식 오류 (다시 시도해 주세요)"
+
+def analyze_multi_articles(api_key: str, mode: str, main_item: dict, related_items: list, manual_text: str = ""):
+    # 공신력(Tier) 높은 순으로 최대 5개 매체 통합
+    bundle = [main_item] + sorted(related_items, key=lambda x: (x["tier"], x["hours_ago"]))[:4]
+
+    def _fetch_one_info(art):
+        if art["link"] == main_item["link"] and manual_text.strip():
+            return {"text": manual_text.strip()[:4500], "method": "수동 복붙 원문", "real_url": art["link"], "ok": True, "chars": len(manual_text.strip())}
+        return fetch_article_body_enhanced(art["link"], art.get("summary_rss", ""))
+
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        infos = list(ex.map(_fetch_one_info, bundle))
+
+    blocks = []
+    merged_sources = []
+    ok_cnt = 0
+    for idx, (art, inf) in enumerate(zip(bundle, infos), 1):
+        merged_sources.append(f"{art['source']}(T{art['tier']})")
+        if inf["ok"]: ok_cnt += 1
+        blocks.append(
+            f"[매체 {idx}] {art['source']} (Tier {art['tier']} / {art['rel_time']})\n"
+            f"- 제목: {art['title_en']}\n"
+            f"- 본문({inf['method']}): {inf['text'][:2000] if inf['text'] else '(제목만 존재)'}"
+        )
+    joined_blocks = "\n\n".join(blocks)
+    prompt = f"""유럽 축구 이적시장 전문 애널리스트로서 동일 이적 이슈를 동시 보도한 아래 {len(bundle)}개 언론사 기사를 교차 검증하여 단일 JSON 객체({{...}})로만 응답하세요.
+티어가 높은(Tier 1 > Tier 2 > Tier 3) 매체의 팩트를 우선하되, 매체 간 이적료·협상 단계·경쟁 구단 차이가 있다면 반드시 비교해 주세요.
+
+{joined_blocks}
+
+JSON 키:
+{{"player_name":"핵심 선수 한글명","age_pos":"나이·포지션","from_club":"원소속팀 한글명","to_club":"영입 구단 한글명","fee":"교차 검증된 이적료/조건","stage":"확정/오피셜, 협상 임박, 오퍼/협상, 재계약 논의, 관심/링크 중 택1","headline_ko":"블로그·카페 제목용 통합 요약 1줄","title_alt":"블로그 클릭용 제목 후보 2","summary_points":["공통 핵심 팩트 1줄","구체적 조건/협상 내용 1줄","추가 보도/변수 1줄","경쟁 구단 또는 향후 일정 1줄"],"source_comparison":"복수 매체 교차 검증 결과 및 매체별 보도 차이 1~2문장","scout_comment":"종합 공신력 평가 및 관전 포인트 1~2문장","hashtags":"#해외축구 #이적시장 #선수명 #구단명 등 6개"}}"""
+    res, used, err = call_gemini(api_key, mode, prompt, True)
+    if isinstance(res, list) and res and isinstance(res[0], dict): res = res[0]
+    if isinstance(res, dict):
+        res["_used_model"] = used
+        res["_extract_meta"] = f"복수 매체 {len(bundle)}곳 통합 (원문 추출 {ok_cnt}/{len(bundle)}건)"
+        res["is_multi"] = True
+        res["merged_sources"] = merged_sources
+        return res, err
+    return None, err or "통합 AI 분석 실패"
 
 def generate_timeline_blog(api_key: str, mode: str, keyword: str, records: list):
     lines = "\n".join([f"- [{r['date_str']} | {r['tier']} | {r['source']} | {r['stage']}] {r['title_ko']}" for r in records[:25]])
@@ -580,7 +843,9 @@ def build_cafe_post(item: dict, ai: dict = None) -> str:
         cmt = s_str(ai.get("scout_comment"), tm["comment"])
         pts = "\n".join([f"• {p}" for p in s_list(ai.get("summary_points"))])
         tags = s_str(ai.get("hashtags"), f"#해외축구 #이적시장 #{p_name.replace(' ','')} #{t_club.replace(' ','')}")
-        return f"[{stg_v}] {p_name} ({f_club} ➔ {t_club})\n📌 {head}\n\n- 신뢰도: {tm['short']} ({item['source']})\n- 이적료/조건: {fee_v}\n- 핵심 요약:\n{pts}\n\n💡 관전 포인트: {cmt}\n🔗 원문: {item['link']}\n\n{tags}"
+        src_line = f"{', '.join(ai.get('merged_sources', []))} 통합 교차검증" if ai.get("is_multi") else f"{tm['short']} ({item['source']})"
+        cmp_line = f"\n🔍 매체별 교차검증: {s_str(ai.get('source_comparison'))}" if ai.get("source_comparison") else ""
+        return f"[{stg_v}] {p_name} ({f_club} ➔ {t_club})\n📌 {head}\n\n- 신뢰도/출처: {src_line}\n- 이적료/조건: {fee_v}\n- 핵심 요약:\n{pts}{cmp_line}\n\n💡 관전 포인트: {cmt}\n🔗 원문: {item['link']}\n\n{tags}"
     return f"[{item['stage']}] {item['title_ko']}\n- 신뢰도: {tm['short']} ({item['source']})\n- 원문: {item['link']}"
 
 def render_timeline_blog_table(keyword: str, data: dict):
@@ -635,6 +900,11 @@ def render_blog_table(item: dict, ai: dict, card_idx: str):
     cmt = s_str(ai.get("scout_comment"), tm["comment"])
     tags = s_str(ai.get("hashtags"), f"#해외축구 #이적시장 #{p_name.replace(' ','')} #{t_club.replace(' ','')}")
     j_str = item["journalist"]["name"] if item.get("journalist") else "현지 취재진"
+    if ai.get("is_multi"):
+        src_cell = f"🔥 복수 매체 통합 교차검증 ({s_esc(', '.join(ai.get('merged_sources', [])))})"
+    else:
+        src_cell = f"{s_esc(tm['short'])} ({s_esc(item['source'])} / {s_esc(j_str)})"
+    cmp_box = f"<p style='font-size:13px;background:#fff7ed;padding:9px 12px;border-left:4px solid #f97316;margin:0 0 10px 0;'>🔍 <b>복수 매체 교차검증:</b> {s_esc(ai.get('source_comparison'))}</p>" if ai.get("source_comparison") else ""
     bid = f"bt-{card_idx}"
     components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
     <style>
@@ -651,11 +921,12 @@ def render_blog_table(item: dict, ai: dict, card_idx: str):
             <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">🔄 이적 경로</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{s_esc(f_club)} ➔ <b>{s_esc(t_club)}</b></td></tr>
             <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">💰 이적료/조건</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{s_esc(fee_v)}</td></tr>
             <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">📌 진행 단계</th><td style="padding:8px 10px;border:1px solid #cbd5e1;"><b>{s_esc(stg_v)}</b></td></tr>
-            <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">🛡️ 공신력/출처</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{s_esc(tm['short'])} ({s_esc(item['source'])} / {s_esc(j_str)})</td></tr>
+            <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">🛡️ 공신력/출처</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{src_cell}</td></tr>
           </tbody>
         </table>
-        <p style="font-size:14px;font-weight:800;margin:0 0 6px 0;">📋 핵심 3줄 요약</p>
+        <p style="font-size:14px;font-weight:800;margin:0 0 6px 0;">📋 핵심 요약</p>
         <ul style="margin:0 0 12px 0;padding-left:18px;font-size:13.5px;line-height:1.55;">{pts_li}</ul>
+        {cmp_box}
         <p style="font-size:13.5px;background:#f8fafc;padding:10px 12px;border-left:4px solid {tm['color']};margin:0 0 10px 0;">💡 <b>관전 포인트:</b> {s_esc(cmt)}</p>
         <p style="font-size:12px;color:#64748b;margin:0;">🔗 원문 출처: {s_esc(item['link'])}<br>{s_esc(tags)}</p>
       </div>
@@ -673,7 +944,7 @@ def render_blog_table(item: dict, ai: dict, card_idx: str):
           }}
         }}
       </script>
-    </body></html>""", height=430, scrolling=True)
+    </body></html>""", height=470 if ai.get("source_comparison") else 430, scrolling=True)
 
 def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: dict = None):
     tm = TIER_META[item["tier"]]; accent = tm["color"]
@@ -682,17 +953,21 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
         p_name, age_pos = s_str(ai.get("player_name"), "선수명"), s_str(ai.get("age_pos"), "포지션 미상")
         f_club, t_club = s_str(ai.get("from_club"), "원소속팀"), s_str(ai.get("to_club"), "영입구단")
         fee_v, stg_v = s_str(ai.get("fee"), item["fee"]), s_str(ai.get("stage"), item["stage"])
-        head, cmt = s_str(ai.get("headline_ko"), item["title_ko"]), s_str(ai.get("scout_comment"), tm["comment"])
-        pts_html = "".join([f"<li>{s_esc(p)}</li>" for p in s_list(ai.get("summary_points"))])
+        head = s_str(ai.get("headline_ko"), item["title_ko"])
+        cmt = s_str(ai.get("scout_comment"), tm["comment"])
+        if ai.get("source_comparison"):
+            cmt = f"[교차검증] {s_str(ai.get('source_comparison'))} {cmt}"
+        pts_html = "".join([f"<li>{s_esc(p)}</li>" for p in s_list(ai.get("summary_points"))[:4]])
         f_logo, t_logo = get_logo_by_name(f_club, glogos), (get_logo_by_name(t_club, glogos) or logo_bytes)
         f_img = f'<img src="data:image/png;base64,{base64.b64encode(f_logo).decode()}" style="width:20px;height:20px;object-fit:contain;vertical-align:middle;" /> ' if f_logo else ""
         t_img = f'<img src="data:image/png;base64,{base64.b64encode(t_logo).decode()}" style="width:20px;height:20px;object-fit:contain;vertical-align:middle;" /> ' if t_logo else ""
         route_html = f'{f_img}{s_esc(f_club)} ➔ {t_img}{s_esc(t_club)}'
-        main_logo, ai_tag = (t_logo or f_logo or logo_bytes), f"✨ AI 원문 분석 ({s_str(ai.get('_used_model'), 'Gemini')})"
+        main_logo = (t_logo or f_logo or logo_bytes)
+        ai_tag = f"🔥 통합 교차검증 ({len(ai.get('merged_sources', []))}개 매체)" if ai.get("is_multi") else f"✨ AI 원문 분석 ({s_str(ai.get('_used_model'), 'Gemini')})"
     else:
         p_name, age_pos = item["title_ko"], f"{item['source']} 보도"
         fee_v, stg_v, head, cmt = item["fee"], item["stage"], item["title_en"], tm["comment"]
-        pts_html = "<li>[✨ AI 원문 분석] 버튼을 누르면 원문 본문을 읽어 핵심 팩트를 자동으로 채웁니다.</li>"
+        pts_html = "<li>[✨ 원문 AI 분석] 버튼을 누르면 원문 본문을 해독·추출해 핵심 팩트를 자동으로 채웁니다.</li>"
         route_html = f"🏟️ {s_esc(' · '.join(c[0] for c in item.get('clubs', [])) or '유럽 이적시장')}"
         main_logo, ai_tag = logo_bytes, "기본 리포트 모드"
 
@@ -746,7 +1021,7 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
         </div>
       </div>
       <button class="btn" onclick="html2canvas(document.getElementById('{cid}'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='report_{card_idx}.png';a.href=c.toDataURL();a.click();}})">📸 스카우팅 리포트 PNG 저장</button>
-    </body></html>""", height=520, scrolling=False)
+    </body></html>""", height=540, scrolling=False)
 
 def render_blog_thumb(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: dict = None):
     tm = TIER_META[item["tier"]]; accent = tm["color"]
@@ -794,7 +1069,7 @@ with st.sidebar:
     gemini_key = st.text_input("🔑 Gemini API 키", value=default_key, type="password")
     ai_mode = st.selectbox("⚡ AI 모델 우선순위", ["기본 lite 우선 (한도 넉넉)", "일반 flash 우선"], index=0)
     gsheet_url = st.text_input("📊 구글 시트 웹 앱 URL (/exec)", value=default_gsheet, type="password")
-    if is_valid_webhook(gsheet_url): st.success("📊 구글 시트 연동됨 (자동 누적 저장)")
+    if is_valid_webhook(gsheet_url): st.success("📊 구글 시트 연동됨 (루머·AI결과 자동 저장)")
     elif gsheet_url: st.warning("⚠️ /exec 로 끝나는 웹 앱 URL을 넣어주세요.")
     st.divider()
     strict_mode = st.toggle("🎯 엄격한 선수 이적 필터", value=True)
@@ -832,13 +1107,18 @@ with st.sidebar:
     search_query = st.text_input("🔍 선수 / 구단 / 기자 통합 검색 (과거 기록 포함)", value=st.session_state["quick_club"])
     max_items = st.slider("표시할 최대 기사 수", 10, 100, 40, step=5)
     if st.button("🔄 새로고침 (캐시 초기화)", type="primary", use_container_width=True):
-        fetch_all.clear(); load_gdrive_logos.clear(); get_logo_bytes.clear(); get_available_models.clear(); gsheet_load.clear()
+        fetch_all.clear(); load_gdrive_logos.clear(); get_logo_bytes.clear()
+        get_available_models.clear(); gsheet_load.clear()
+        resolve_real_url.clear(); fetch_article_body_enhanced.clear()
         st.session_state["ko_cache"] = {}
+        st.session_state["_ai_synced"] = False
         if auto_refresh: st.session_state["next_refresh_ts"] = time.time() + 600
         st.rerun()
 
-gs_data = gsheet_load(gsheet_url) if is_valid_webhook(gsheet_url) else {"rumors": [], "bookmarks": []}
+gs_data = gsheet_load(gsheet_url) if is_valid_webhook(gsheet_url) else {"rumors": [], "bookmarks": [], "ai_reports": []}
 gs_rumors = gs_data.get("rumors", [])
+gs_ai_rows = gs_data.get("ai_reports", [])
+
 if is_valid_webhook(gsheet_url) and not st.session_state.get("_bm_synced"):
     for b in gs_data.get("bookmarks", []):
         if b.get("링크") and b["링크"] not in st.session_state["bookmarks"]:
@@ -850,6 +1130,21 @@ if is_valid_webhook(gsheet_url) and not st.session_state.get("_bm_synced"):
                 "rel_time": b.get("저장시각", ""), "link": b["링크"], "clubs": [], "summary_rss": ""
             }
     st.session_state["_bm_synced"] = True
+
+# 구글 시트에 저장된 AI 분석 결과 자동 복원
+if is_valid_webhook(gsheet_url) and not st.session_state.get("_ai_synced"):
+    for ar in gs_ai_rows:
+        lnk = ar.get("링크") or ar.get("link")
+        raw_j = ar.get("분석JSON") or ar.get("report_json")
+        if lnk and raw_j and lnk not in st.session_state["ai_reports"]:
+            try:
+                parsed = json.loads(raw_j) if isinstance(raw_j, str) else raw_j
+                if isinstance(parsed, dict):
+                    parsed["_sheet_saved"] = True
+                    st.session_state["ai_reports"][lnk] = parsed
+            except Exception:
+                pass
+    st.session_state["_ai_synced"] = True
 
 # 과거 시트 기록 인덱싱 (단계 급진전 감지용)
 hist_index = []
@@ -863,8 +1158,8 @@ for hr in gs_rumors:
         "raw": hr,
     })
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V8.2")
-st.caption("통합 검색·루머 지속성 분석 · 핫 타깃 랭킹 · 단계 급진전 감지 · 타임라인 블로그 표 생성")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V8.3")
+st.caption("원문 해독·우회·수동복붙 · 복수 언론사 통합 AI 교차검증 · AI 분석 결과 시트 자동 저장/복원")
 
 q_clubs = ["전체", "아스널", "맨시티", "맨유", "리버풀", "첼시", "토트넘", "레알마드리드", "바르셀로나", "바이에른뮌헨"]
 q_cols = st.columns(len(q_clubs))
@@ -1058,21 +1353,24 @@ with c_b3:
 
 t1, t2, t3 = sum(x["tier"]==1 for x in processed), sum(x["tier"]==2 for x in processed), sum(x["tier"]==3 for x in processed)
 bm_cnt, hist_cnt = len(st.session_state["bookmarks"]), len(gs_rumors)
+ai_saved_cnt = len(st.session_state["ai_reports"])
 k1, k2, k3, k4 = st.columns(4)
 k1.markdown(f'<div class="kpi-card"><div class="kpi-label">선별된 루머 ({st.session_state["time_filter"]})</div><div class="kpi-value">{len(processed)}건</div></div>', unsafe_allow_html=True)
 k2.markdown(f'<div class="kpi-card"><div class="kpi-label">🟢 Tier 1 (최상위)</div><div class="kpi-value" style="color:#10b981;">{t1}건</div></div>', unsafe_allow_html=True)
-k3.markdown(f'<div class="kpi-card"><div class="kpi-label">📚 시트 누적 기록</div><div class="kpi-value" style="color:#38bdf8;">{hist_cnt}건</div></div>', unsafe_allow_html=True)
+k3.markdown(f'<div class="kpi-card"><div class="kpi-label">🤖 저장된 AI 분석 / 시트 누적</div><div class="kpi-value" style="color:#38bdf8;">{ai_saved_cnt} / {hist_cnt}</div></div>', unsafe_allow_html=True)
 k4.markdown(f'<div class="kpi-card"><div class="kpi-label">⭐ 포스팅 대기함</div><div class="kpi-value" style="color:#eab308;">{bm_cnt}건</div></div>', unsafe_allow_html=True)
 st.write("")
 
 tab_all, tab_t1, tab_t2, tab_t3, tab_bm, tab_hist = st.tabs([
-    f"📋 전체 ({len(processed)})", f"🟢 Tier 1 ({t1})", f"🟡 Tier 2 ({t2})", f"🔴 Tier 3 ({t3})", f"⭐ 포스팅 대기함 ({bm_cnt})", f"📚 누적 기록 검색 ({hist_cnt})"
+    f"📋 전체 ({len(processed)})", f"🟢 Tier 1 ({t1})", f"🟡 Tier 2 ({t2})", f"🔴 Tier 3 ({t3})", f"⭐ 포스팅 대기함 ({bm_cnt})", f"📚 누적 기록 & AI 아카이브 ({hist_cnt})"
 ])
 
 def render_list(items: list, prefix: str):
     if not items:
         st.info("표시할 기사가 없습니다."); return
     for idx, item in enumerate(items):
+        rk = item["link"]
+        ai_data = st.session_state["ai_reports"].get(rk)
         with st.container(border=True):
             c_logo, c_body, c_act = st.columns([1, 10, 1.4], vertical_alignment="center")
             l_bytes = None
@@ -1083,7 +1381,6 @@ def render_list(items: list, prefix: str):
                 if not l_bytes:
                     st.markdown("<div style='font-size:2.1rem;text-align:center;'>⚽</div>", unsafe_allow_html=True)
             with c_act:
-                rk = item["link"]
                 is_bm = rk in st.session_state["bookmarks"]
                 if st.button("⭐ 해제" if is_bm else "☆ 대기함", key=f"bm_{prefix}_{idx}", use_container_width=True):
                     if is_bm:
@@ -1105,29 +1402,83 @@ def render_list(items: list, prefix: str):
                 j_html = f'<span class="badge-journo">🎙️ {s_esc(item["journalist"]["name"])}</span>' if item.get("journalist") else ""
                 h_html = f'<span class="badge-hot">🔥 {s_esc(item.get("hot_club",""))} 관련 {item.get("hot_cnt",0)}건 동시 보도</span>' if item.get("hot_cnt", 0) >= 2 else ""
                 up_html = f'<span class="badge-up">⬆️ 단계 급진전 ({s_esc(item["stage_up"])})</span>' if item.get("stage_up") else ""
+                ai_badge = f'<span class="badge-ai">🤖 {"통합 AI분석" if ai_data.get("is_multi") else "AI분석됨"}</span>' if ai_data else ""
                 st.markdown(
                     f'<div class="tier-bar-{item["tier"]}"><div class="rumor-header">'
                     f'<span class="badge {tm["css"]}">{tm["badge"]}</span><span class="badge-stage">{s_esc(item["stage"])}</span>'
-                    f'{up_html}{h_html}<span class="badge-src">{s_esc(item["source"])}</span>{c_html}{j_html}</div>'
+                    f'{ai_badge}{up_html}{h_html}<span class="badge-src">{s_esc(item["source"])}</span>{c_html}{j_html}</div>'
                     f'<div class="rumor-title">{s_esc(item["title_ko"])}</div>'
                     f'<div class="rumor-meta">🌐 {s_esc(item["title_en"])} &nbsp;|&nbsp; 💰 {s_esc(item["fee"])} &nbsp;|&nbsp; 🕒 {s_esc(item["rel_time"])} &nbsp;|&nbsp; '
                     f'<a href="{s_esc(item["link"])}" target="_blank">원문 보기 ↗</a></div></div>', unsafe_allow_html=True
                 )
-            if item.get("related_articles"):
-                with st.expander(f"🔍 동일 이슈 동시 보도 언론사 ({len(item['related_articles'])}건)"):
-                    for rel in item["related_articles"]:
+            related_list = item.get("related_articles", [])
+            if related_list:
+                with st.expander(f"🔍 동일 이슈 동시 보도 언론사 ({len(related_list)}건)"):
+                    for rel in related_list:
                         rtm = TIER_META[rel["tier"]]
                         st.markdown(f"- **{rtm['badge']}** `{rel['source']}` ({rel['rel_time']}) — [{rel['title_ko']}]({rel['link']})")
             with st.expander("✍️ 블로그 표 요약 & 카페 리포트 생성"):
-                if st.button("✨ 원문 읽고 AI 요약 생성 (블로그 표 + 카페 리포트 동시 완성)", key=f"ai_{prefix}_{idx}", type="primary"):
-                    if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
-                    else:
-                        with st.spinner("원문 본문 분석 중..."):
-                            body = fetch_article_body(item["link"], item.get("summary_rss", ""))
-                            ai_res, err = analyze_article(gemini_key, ai_mode, item, body)
-                            if ai_res: st.session_state["ai_reports"][rk] = ai_res
-                            else: st.error(f"AI 분석 실패 ({err})")
-                ai_data = st.session_state["ai_reports"].get(rk)
+                manual_txt = st.text_area(
+                    "📋 원문 수동 복붙 (유료 기사·추출 차단 시 원문을 붙여넣으면 이 내용을 최우선으로 분석)",
+                    key=f"manual_{prefix}_{idx}",
+                    height=82,
+                    placeholder="자동 해독·우회 추출로 대부분의 기사를 읽지만, The Athletic 등 유료 페이월 기사는 원문을 복사해 여기에 붙여넣고 분석 버튼을 누르세요."
+                )
+                if related_list:
+                    bc1, bc2 = st.columns(2)
+                else:
+                    bc1, bc2 = st.columns([1, 0.01])
+
+                with bc1:
+                    if st.button("✨ 단일 원문 AI 요약 (해독·우회·수동복붙)", key=f"ai_{prefix}_{idx}", type="primary", use_container_width=True):
+                        if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
+                        else:
+                            with st.spinner("원문 해독·우회 추출 및 AI 분석 중..."):
+                                if manual_txt.strip():
+                                    body_txt = manual_txt.strip()[:5000]
+                                    ex_meta = f"수동 복붙 원문 ({len(body_txt)}자)"
+                                else:
+                                    inf = fetch_article_body_enhanced(item["link"], item.get("summary_rss", ""))
+                                    body_txt = inf["text"]
+                                    ex_meta = f"{inf['method']} ({inf['chars']}자)"
+                                ai_res, err = analyze_article(gemini_key, ai_mode, item, body_txt, ex_meta)
+                                if ai_res:
+                                    if is_valid_webhook(gsheet_url):
+                                        ai_res["_sheet_saved"] = gsheet_save_ai_report(gsheet_url, item, ai_res)
+                                    st.session_state["ai_reports"][rk] = ai_res
+                                    st.rerun()
+                                else:
+                                    st.error(f"AI 분석 실패 ({err})")
+                if related_list:
+                    with bc2:
+                        if st.button(f"🔥 동시 보도 {len(related_list)+1}개 매체 통합 AI 교차검증", key=f"ai_multi_{prefix}_{idx}", use_container_width=True):
+                            if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
+                            else:
+                                with st.spinner(f"동시 보도 매체 최대 5곳 원문 병렬 수집 및 교차검증 분석 중..."):
+                                    ai_res, err = analyze_multi_articles(gemini_key, ai_mode, item, related_list, manual_txt)
+                                    if ai_res:
+                                        if is_valid_webhook(gsheet_url):
+                                            ai_res["_sheet_saved"] = gsheet_save_ai_report(gsheet_url, item, ai_res)
+                                        st.session_state["ai_reports"][rk] = ai_res
+                                        st.rerun()
+                                    else:
+                                        st.error(f"통합 AI 분석 실패 ({err})")
+
+                if ai_data:
+                    meta_col1, meta_col2 = st.columns([3.2, 1])
+                    with meta_col1:
+                        save_tag = "💾 구글 시트 저장됨" if ai_data.get("_sheet_saved") else "⚠️ 시트 미저장 (Apps Script 업데이트 필요)"
+                        st.caption(f"🔎 추출 경로: `{s_str(ai_data.get('_extract_meta'), '완료')}` &nbsp;|&nbsp; 🤖 모델: `{s_str(ai_data.get('_used_model'), 'Gemini')}` &nbsp;|&nbsp; {save_tag}")
+                    with meta_col2:
+                        if is_valid_webhook(gsheet_url) and not ai_data.get("_sheet_saved"):
+                            if st.button("💾 시트에 수동 저장", key=f"sv_ai_{prefix}_{idx}", use_container_width=True):
+                                ok = gsheet_save_ai_report(gsheet_url, item, ai_data)
+                                if ok:
+                                    ai_data["_sheet_saved"] = True
+                                    st.success("저장 완료!"); st.rerun()
+                                else:
+                                    st.warning("구글 시트 Apps Script에 save_ai_report 액션이 필요합니다.")
+
                 sub_blog, sub_cafe = st.tabs(["📝 블로그용 표 요약 (복붙용)", "🎨 카페용 스카우팅 리포트 (PNG + 요약)"])
                 with sub_blog:
                     if ai_data:
@@ -1135,7 +1486,7 @@ def render_list(items: list, prefix: str):
                         st.caption("📋 일반 텍스트 버전 (모바일·메모장용)")
                         st.code(build_cafe_post(item, ai_data), language=None)
                     else:
-                        st.info("위의 [✨ 원문 읽고 AI 요약 생성] 버튼을 누르면 블로그에 바로 붙여넣을 수 있는 깔끔한 표가 만들어집니다.")
+                        st.info("위의 [✨ 단일 원문 AI 요약] 또는 [🔥 동시 보도 통합 AI 교차검증] 버튼을 누르면 블로그에 바로 붙여넣을 수 있는 깔끔한 표가 만들어집니다.")
                     if st.checkbox("🖼️ 블로그 대표 썸네일 PNG도 같이 만들기 (선택)", key=f"th_chk_{prefix}_{idx}"):
                         render_blog_thumb(item, l_bytes, f"{prefix}_{idx}", gdrive_logos, ai_data)
                 with sub_cafe:
@@ -1155,13 +1506,29 @@ with tab_bm:
     render_list(list(st.session_state["bookmarks"].values()), "bm")
 with tab_hist:
     if not is_valid_webhook(gsheet_url):
-        st.info("사이드바 또는 Streamlit Secrets에 구글 시트 웹 앱 URL(`/exec`)을 등록하면 과거 루머가 자동으로 쌓이고 여기서 검색할 수 있습니다.")
+        st.info("사이드바 또는 Streamlit Secrets에 구글 시트 웹 앱 URL(`/exec`)을 등록하면 과거 루머와 AI 분석 결과가 자동으로 쌓이고 여기서 검색할 수 있습니다.")
     else:
-        hist_q = st.text_input("🔎 누적 기록에서 선수명 / 구단명 / 언론사 검색 (예: 아스널, 살라, 로마노)", key="hist_search")
-        h_rows = gs_rumors
-        if hist_q:
-            hq = hist_q.lower()
-            h_rows = [r for r in h_rows if hq in f"{r.get('한글제목','')} {r.get('영문제목','')} {r.get('구단','')} {r.get('언론사','')} {r.get('기자','')}".lower()]
-        st.caption(f"총 {len(h_rows)}건의 누적 기록 (최신순)")
-        for r in h_rows[:100]:
-            st.markdown(f"- **`{r.get('보도시각','')}`** | **{r.get('티어','')}** | `{r.get('진행단계','')}` | `{r.get('언론사','')}` — [{r.get('한글제목','')}]({r.get('링크','')})")
+        sub_h_rumor, sub_h_ai = st.tabs([f"📰 시트 누적 루머 ({len(gs_rumors)})", f"🤖 시트 저장 AI 분석 ({len(gs_ai_rows)})"])
+        with sub_h_rumor:
+            hist_q = st.text_input("🔎 누적 기록에서 선수명 / 구단명 / 언론사 검색 (예: 아스널, 살라, 로마노)", key="hist_search")
+            h_rows = gs_rumors
+            if hist_q:
+                hq = hist_q.lower()
+                h_rows = [r for r in h_rows if hq in f"{r.get('한글제목','')} {r.get('영문제목','')} {r.get('구단','')} {r.get('언론사','')} {r.get('기자','')}".lower()]
+            st.caption(f"총 {len(h_rows)}건의 누적 기록 (최신순)")
+            for r in h_rows[:100]:
+                st.markdown(f"- **`{r.get('보도시각','')}`** | **{r.get('티어','')}** | `{r.get('진행단계','')}` | `{r.get('언론사','')}` — [{r.get('한글제목','')}]({r.get('링크','')})")
+        with sub_h_ai:
+            if not gs_ai_rows:
+                st.info("아직 시트에 저장된 AI 분석 기록이 없습니다. 기사를 AI 분석하면 자동으로 누적됩니다.")
+            else:
+                ai_q = st.text_input("🔎 저장된 AI 분석에서 선수명 / 구단명 검색", key="ai_hist_search")
+                a_rows = gs_ai_rows
+                if ai_q:
+                    aq = ai_q.lower()
+                    a_rows = [r for r in a_rows if aq in f"{r.get('선수명','')} {r.get('원소속','')} {r.get('영입구단','')} {r.get('헤드라인','')} {r.get('출처','')}".lower()]
+                st.caption(f"총 {len(a_rows)}건의 AI 분석 아카이브 (최신순)")
+                for r in a_rows[:60]:
+                    st.markdown(
+                        f"- **`{r.get('저장시각','')}`** | `{r.get('모드','')}` | **{r.get('선수명','')}** ({r.get('원소속','')} ➔ **{r.get('영입구단','')}**) | `{r.get('이적료','')}` | `{r.get('진행단계','')}` — [{r.get('헤드라인','')}]({r.get('링크','')})"
+                    )
