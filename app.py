@@ -11,20 +11,15 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V7.1", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V7.2", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 KST = timezone(timedelta(hours=9))
 
-TIME_FILTERS = {
-    "전체": None,
-    "1시간 이내": 1,
-    "3시간 이내": 3,
-    "6시간 이내": 6,
-    "12시간 이내": 12,
-    "24시간 이내": 24,
-}
+TIME_FILTERS = {"전체": None, "1시간 이내": 1, "3시간 이내": 3, "6시간 이내": 6, "12시간 이내": 12, "24시간 이내": 24}
+STAGE_FILTERS = ["전체", "🔥 확정 + 임박", "확정 / 오피셜", "협상 임박", "오퍼 / 협상", "재계약 논의", "관심 / 링크"]
+FEE_FILTERS = ["전체", "💰 금액 공개(빅딜)", "🆓 FA (무료)", "🔄 임대 (Loan)"]
 
 st.markdown("""
 <style>
@@ -181,10 +176,10 @@ def call_gemini(api_key: str, primary_model: str, prompt: str, json_mode: bool =
     last_err = ""
     for m in [primary_model, fallback]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={api_key.strip()}"
-        cfg = {"temperature": 0.25}
+        cfg = {"temperature": 0.35 if not json_mode else 0.25}
         if json_mode: cfg["responseMimeType"] = "application/json"
         try:
-            r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": cfg}, timeout=25)
+            r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": cfg}, timeout=30)
             if r.status_code == 200:
                 txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
                 return (json.loads(txt) if json_mode else txt), m, None
@@ -218,10 +213,32 @@ JSON 키:
     if res: res["_used_model"] = used
     return res, err
 
+def generate_blog_post(api_key: str, model: str, item: dict, body: str):
+    j_str = item["journalist"]["name"] if item["journalist"] else "현지 취재진"
+    prompt = f"""당신은 네이버 블로그·티스토리 상위 노출에 강한 유럽 축구 전문 블로거입니다.
+아래 기사 원문을 바탕으로 검색 유입(SEO)과 체류 시간을 높이는 자연스러운 장문 블로그 포스팅을 작성해 주세요.
+(복붙해서 바로 발행할 수 있도록 깔끔한 텍스트와 소제목으로 구성하고, 기계적인 번역투를 피하세요.)
+
+[기사 정보]
+- 언론사: {item['source']} (공신력 Tier {item['tier']}) / 기자: {j_str}
+- 진행 단계: {item['stage']} / 이적료: {item['fee']}
+- 원문 제목: {item['title_en']}
+- 원문 본문: {body if body else '(본문 수집 불가 - 제목과 맥락 기반 작성)'}
+
+[필수 구성]
+1. 📌 클릭을 부르는 블로그 제목 후보 3개
+2. ⚽ 도입부 (독자의 흥미를 끄는 3~4줄 인트로)
+3. 📋 핵심 보도 내용 정리 (소제목 + 3~4개 문단으로 상세 서술)
+4. 🔎 언론사·기자 공신력(Tier {item['tier']}) 및 성사 가능성 분석
+5. 🧠 전술적 합류 효과 및 관전 포인트 (구단 입장에서 왜 필요한지)
+6. 💬 마무리 멘트 (댓글 소통 유도 질문 1줄) + 원문 출처 표기
+7. 🏷️ SEO 추천 해시태그 10개"""
+    return call_gemini(api_key, model, prompt, False)
+
 def generate_briefing(api_key: str, model: str, items: list):
     top = [x for x in items if x["tier"] in (1, 2)][:10]
     lines = "\n".join([f"- [Tier {x['tier']}/{x['source']}] {x['title_ko']}" for x in top])
-    prompt = f"아래 오늘의 유럽 축구 이적시장 핵심 소식으로 카페용 '오늘의 이적시장 1분 브리핑' 글을 작성해 주세요. 제목 1줄 + 핵심 5~6건 번호 정리(각 2줄) + 한 줄 총평과 해시태그.\n{lines}"
+    prompt = f"아래 오늘의 유럽 축구 이적시장 핵심 소식으로 카페·블로그용 '오늘의 이적시장 1분 브리핑' 글을 작성해 주세요. 제목 1줄 + 핵심 5~6건 번호 정리(각 2줄) + 한 줄 총평과 해시태그.\n{lines}"
     return call_gemini(api_key, model, prompt, False)
 
 def generate_club_roundup(api_key: str, model: str, club_name: str, items: list):
@@ -229,7 +246,7 @@ def generate_club_roundup(api_key: str, model: str, club_name: str, items: list)
     if not club_items:
         return None, None, f"현재 불러온 기사 중 '{club_name}' 관련 루머가 없습니다."
     lines = "\n".join([f"- [Tier {x['tier']}/{x['source']} / {x['stage']}] {x['title_ko']} ({x['title_en']})" for x in club_items])
-    prompt = f"""'{club_name}' 팬 카페에 바로 올릴 수 있는 '오늘의 {club_name} 이적시장 동향 총정리' 게시글을 한국어로 작성해 주세요.
+    prompt = f"""'{club_name}' 팬 카페·블로그에 바로 올릴 수 있는 '오늘의 {club_name} 이적시장 동향 총정리' 게시글을 한국어로 작성해 주세요.
 - 상단 임팩트 있는 제목 1줄
 - 영입(IN) / 방출·재계약(OUT) 또는 중요도 순으로 핵심 소식 정리
 - 공신력(Tier) 언급 및 마지막에 구단 이적시장 한 줄 총평과 해시태그 포함
@@ -490,10 +507,45 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
           <div class="pn"><div style="font-size:12px;font-weight:800;color:{accent};margin-bottom:6px;">🛡️ 스카우팅 체크포인트</div><div style="font-size:12.5px;color:#cbd5e1;line-height:1.55;">{html.escape(cmt)}</div></div>
         </div>
       </div>
-      <button class="btn" onclick="html2canvas(document.getElementById('{cid}'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='report_{card_idx}.png';a.href=c.toDataURL();a.click();}})">📸 카페용 리포트 이미지(PNG) 저장</button>
+      <button class="btn" onclick="html2canvas(document.getElementById('{cid}'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='report_{card_idx}.png';a.href=c.toDataURL();a.click();}})">📸 스카우팅 리포트 PNG 저장</button>
     </body></html>""", height=520, scrolling=False)
 
+def render_blog_thumb(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: dict = None):
+    tm = TIER_META[item["tier"]]; accent = tm["color"]
+    title_main = ai.get("headline_ko", item["title_ko"]) if ai else item["title_ko"]
+    sub_main = f"{ai.get('from_club','')} ➔ {ai.get('to_club','')} · {ai.get('fee', item['fee'])}" if ai else f"{item['source']} · {item['stage']}"
+    f_logo = get_logo_by_name(ai.get("from_club", ""), glogos) if ai else None
+    t_logo = (get_logo_by_name(ai.get("to_club", ""), glogos) if ai else None) or logo_bytes
+    logos_html = ""
+    if f_logo: logos_html += f'<img src="data:image/png;base64,{base64.b64encode(f_logo).decode()}" style="width:64px;height:64px;object-fit:contain;" /><span style="font-size:24px;color:#38bdf8;font-weight:900;">➔</span>'
+    if t_logo: logos_html += f'<img src="data:image/png;base64,{base64.b64encode(t_logo).decode()}" style="width:64px;height:64px;object-fit:contain;" />'
+    if not logos_html: logos_html = '<div style="font-size:48px;">⚽</div>'
+    tid = f"th-{card_idx}"
+    components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+    <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+    <style>
+      body{{margin:0;padding:4px;background:transparent;font-family:-apple-system,BlinkMacSystemFont,"Malgun Gothic",sans-serif;color:#fff;}}
+      .th{{width:640px;height:330px;background:radial-gradient(circle at top right,#1e3a8a,#0b1120 70%);border:2px solid {accent};border-radius:16px;padding:28px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;}}
+      .tag{{display:inline-block;background:{accent};color:#0b1120;font-weight:900;font-size:13px;padding:5px 14px;border-radius:999px;}}
+      .ttl{{font-size:26px;font-weight:900;line-height:1.35;margin:10px 0;text-shadow:0 2px 10px rgba(0,0,0,0.5);}}
+      .sub{{font-size:15px;color:#cbd5e1;font-weight:600;}}
+      .btn{{margin-top:8px;background:#10b981;color:#0b1120;border:none;border-radius:8px;padding:8px 16px;font-size:13px;font-weight:800;cursor:pointer;}}
+    </style></head><body>
+      <div id="{tid}" class="th">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="tag">TIER {item['tier']} · {html.escape(item['stage'])}</span>
+          <div style="display:flex;align-items:center;gap:12px;">{logos_html}</div>
+        </div>
+        <div>
+          <div class="ttl">{html.escape(title_main)}</div>
+          <div class="sub">{html.escape(sub_main)}</div>
+        </div>
+      </div>
+      <button class="btn" onclick="html2canvas(document.getElementById('{tid}'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='blog_thumb_{card_idx}.png';a.href=c.toDataURL();a.click();}})">🖼️ 블로그 대표 썸네일 PNG 저장</button>
+    </body></html>""", height=395, scrolling=False)
+
 st.session_state.setdefault("ai_reports", {})
+st.session_state.setdefault("blog_posts", {})
 st.session_state.setdefault("bookmarks", {})
 st.session_state.setdefault("quick_club", "")
 st.session_state.setdefault("time_filter", "전체")
@@ -510,7 +562,7 @@ with st.sidebar:
     gdrive_logos = load_gdrive_logos(gdrive_url)
     selected_sources = st.multiselect("📰 언론사 & 1티어 기자 피드 (28곳)", list(FEEDS.keys()), default=list(FEEDS.keys()))
     auto_translate = st.toggle("한글 자동 번역 (무료)", value=True)
-    auto_refresh = st.toggle("⏱️ 10분 자동 새로고침", value=False, help="켜두면 10분마다 최신 기사를 자동 갱신합니다. 리포트 작업 중엔 꺼두세요.")
+    auto_refresh = st.toggle("⏱️ 10분 자동 새로고침", value=False, help="켜두면 10분마다 최신 기사를 자동 갱신합니다. 포스팅 작업 중엔 꺼두세요.")
     if auto_refresh:
         @st.fragment(run_every="10m")
         def _ar():
@@ -522,14 +574,16 @@ with st.sidebar:
         st.session_state["_ar_armed"] = False
     time_filter = st.selectbox("🕒 보도 시간 필터", list(TIME_FILTERS.keys()), index=list(TIME_FILTERS.keys()).index(st.session_state["time_filter"]))
     st.session_state["time_filter"] = time_filter
+    stage_filter = st.selectbox("📌 진행 단계 필터", STAGE_FILTERS, index=0)
+    fee_filter = st.selectbox("💰 이적 조건 필터", FEE_FILTERS, index=0)
     search_query = st.text_input("🔍 선수 / 구단 / 기자 검색", value=st.session_state["quick_club"])
     max_items = st.slider("표시할 최대 기사 수", 10, 100, 35, step=5)
     if st.button("🔄 새로고침 (캐시 초기화)", type="primary", use_container_width=True):
         fetch_all.clear(); load_gdrive_logos.clear(); get_logo_bytes.clear()
         st.session_state["ko_cache"] = {}; st.rerun()
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V7.1")
-st.caption("1티어 기자 속보 + 25개 언론사 · 시간대별 필터 · 10분 자동갱신 · 포스팅 대기함 · 구단 전용 리포트")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V7.2")
+st.caption("1티어 기자 속보 + 25개 언론사 · 블로그 SEO 장문 원고 생성 · 확정/임박 필터 · 시간대 필터 · 포스팅 대기함")
 
 q_clubs = ["전체", "아스널", "맨시티", "맨유", "리버풀", "첼시", "토트넘", "레알마드리드", "바르셀로나", "바이에른뮌헨"]
 q_cols = st.columns(len(q_clubs))
@@ -547,13 +601,22 @@ for i, lbl in enumerate(t_labels):
     cnt = len(all_raw) if lim is None else sum(1 for x in all_raw if x["hours_ago"] <= lim)
     btn_type = "primary" if st.session_state["time_filter"] == lbl else "secondary"
     if t_cols[i].button(f"{lbl} ({cnt})", key=f"tf_{lbl}", type=btn_type, use_container_width=True):
-        st.session_state["time_filter"] = lbl
-        st.rerun()
+        st.session_state["time_filter"] = lbl; st.rerun()
 
 active_hours = TIME_FILTERS[st.session_state["time_filter"]]
 time_filtered_raw = all_raw if active_hours is None else [x for x in all_raw if x["hours_ago"] <= active_hours]
-raw = time_filtered_raw[:max_items]
 
+# 진행 단계 & 이적 조건 필터 적용
+cond_filtered = []
+for x in time_filtered_raw:
+    if stage_filter == "🔥 확정 + 임박" and x["stage"] not in ("확정 / 오피셜", "협상 임박"): continue
+    elif stage_filter not in ("전체", "🔥 확정 + 임박") and x["stage"] != stage_filter: continue
+    if fee_filter == "💰 금액 공개(빅딜)" and x["fee"] in ("금액 미공개", "FA (무료)", "임대 (Loan)"): continue
+    elif fee_filter == "🆓 FA (무료)" and x["fee"] != "FA (무료)": continue
+    elif fee_filter == "🔄 임대 (Loan)" and x["fee"] != "임대 (Loan)": continue
+    cond_filtered.append(x)
+
+raw = cond_filtered[:max_items]
 ko_map = translate_batch([r["title_en"] for r in raw]) if (auto_translate and raw) else {r["title_en"]: r["title_en"] for r in raw}
 
 club_counter = Counter()
@@ -642,19 +705,35 @@ def render_list(items: list, prefix: str):
                     f'<div class="rumor-meta">🌐 {html.escape(item["title_en"])} &nbsp;|&nbsp; 💰 {html.escape(item["fee"])} &nbsp;|&nbsp; 🕒 {item["rel_time"]} &nbsp;|&nbsp; '
                     f'<a href="{item["link"]}" target="_blank">원문 보기 ↗</a></div></div>', unsafe_allow_html=True
                 )
-            with st.expander("🎨 카페용 리포트 카드 (듀얼 로고 PNG + 게시글 텍스트)"):
-                if st.button("✨ 원문 읽고 AI 리포트 & 카페 본문 동시 생성", key=f"ai_{prefix}_{idx}", type="primary"):
-                    if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
-                    else:
-                        with st.spinner("원문 본문 분석 중..."):
-                            body = fetch_article_body(item["link"], item["summary_rss"])
-                            ai_res, err = analyze_article(gemini_key, ai_model, item, body)
-                            if ai_res: st.session_state["ai_reports"][rk] = ai_res
-                            else: st.error(f"AI 분석 실패 ({err})")
-                ai_data = st.session_state["ai_reports"].get(rk)
-                render_visual_card(item, l_bytes, f"{prefix}_{idx}", gdrive_logos, ai_data)
-                st.caption("📋 이미지 아래에 바로 붙여넣을 카페 게시글 텍스트")
-                st.code(build_cafe_post(item, ai_data), language=None)
+            with st.expander("✍️ 블로그 장문 원고 & 카페 리포트 생성"):
+                sub_blog, sub_cafe = st.tabs(["📝 블로그 장문 원고 (SEO 텍스트 + 썸네일)", "🎨 카페용 스카우팅 리포트 (PNG + 요약)"])
+                with sub_blog:
+                    if st.button("✍️ 원문 읽고 블로그 장문 포스팅 작성 (텍스트)", key=f"blog_{prefix}_{idx}", type="primary"):
+                        if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
+                        else:
+                            with st.spinner("블로그 SEO 장문 원고 작성 중..."):
+                                body = fetch_article_body(item["link"], item["summary_rss"])
+                                b_res, _, b_err = generate_blog_post(gemini_key, ai_model, item, body)
+                                if b_res: st.session_state["blog_posts"][rk] = b_res
+                                else: st.error(f"블로그 작성 실패 ({b_err})")
+                    if rk in st.session_state["blog_posts"]:
+                        st.caption("📋 아래 원고를 복사해 네이버 블로그·티스토리에 바로 붙여넣으세요.")
+                        st.code(st.session_state["blog_posts"][rk], language=None)
+                    if st.checkbox("🖼️ 블로그 대표 썸네일 PNG도 같이 만들기 (선택)", key=f"th_chk_{prefix}_{idx}"):
+                        render_blog_thumb(item, l_bytes, f"{prefix}_{idx}", gdrive_logos, st.session_state["ai_reports"].get(rk))
+                with sub_cafe:
+                    if st.button("✨ 원문 읽고 카페 리포트 & 본문 동시 생성", key=f"ai_{prefix}_{idx}", type="primary"):
+                        if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
+                        else:
+                            with st.spinner("원문 본문 분석 중..."):
+                                body = fetch_article_body(item["link"], item["summary_rss"])
+                                ai_res, err = analyze_article(gemini_key, ai_model, item, body)
+                                if ai_res: st.session_state["ai_reports"][rk] = ai_res
+                                else: st.error(f"AI 분석 실패 ({err})")
+                    ai_data = st.session_state["ai_reports"].get(rk)
+                    render_visual_card(item, l_bytes, f"{prefix}_{idx}", gdrive_logos, ai_data)
+                    st.caption("📋 이미지 아래에 바로 붙여넣을 카페 게시글 텍스트")
+                    st.code(build_cafe_post(item, ai_data), language=None)
 
 with tab_all: render_list(processed, "all")
 with tab_t1: render_list([x for x in processed if x["tier"] == 1], "t1")
@@ -664,4 +743,3 @@ with tab_bm:
     if st.session_state["bookmarks"] and st.button("🗑️ 대기함 전체 비우기"):
         st.session_state["bookmarks"] = {}; st.rerun()
     render_list(list(st.session_state["bookmarks"].values()), "bm")
-    
