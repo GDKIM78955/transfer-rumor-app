@@ -11,15 +11,24 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V6", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V7.1", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 KST = timezone(timedelta(hours=9))
 
+TIME_FILTERS = {
+    "전체": None,
+    "1시간 이내": 1,
+    "3시간 이내": 3,
+    "6시간 이내": 6,
+    "12시간 이내": 12,
+    "24시간 이내": 24,
+}
+
 st.markdown("""
 <style>
-.block-container { padding-top: 1.4rem; padding-bottom: 2rem; }
+.block-container { padding-top: 1.3rem; padding-bottom: 2rem; }
 .kpi-card { background: rgba(128,128,128,0.08); border: 1px solid rgba(128,128,128,0.18); border-radius: 12px; padding: 12px; text-align: center; }
 .kpi-label { font-size: 0.84rem; opacity: 0.75; margin-bottom: 4px; }
 .kpi-value { font-size: 1.55rem; font-weight: 800; }
@@ -41,80 +50,63 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# 1. 1티어 기자 전용 속보 피드 + 유럽 25개 언론사 (총 28곳)
+# 1. 1티어 기자 속보 + 유럽 25개 언론사 (28곳)
 FEEDS = {
-    "🎙️ 로마노 속보 (Romano)": {"url": "https://news.google.com/rss/search?q=%22Fabrizio+Romano%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "파브리지오 로마노 실시간 보도"},
-    "🎙️ 온스테인 속보 (Ornstein)": {"url": "https://news.google.com/rss/search?q=%22David+Ornstein%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "데이비드 온스테인 실시간 보도"},
-    "🎙️ 플레텐베르크 속보 (Sky DE)": {"url": "https://news.google.com/rss/search?q=%22Florian+Plettenberg%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "플로리안 플레텐베르크 실시간 보도"},
-    "BBC Sport (영국)": {"url": "https://feeds.bbci.co.uk/sport/football/rss.xml", "tier": 1, "note": "영국 공영방송, 최상위 공신력"},
+    "🎙️ 로마노 속보 (Romano)": {"url": "https://news.google.com/rss/search?q=%22Fabrizio+Romano%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "파브리지오 로마노 실시간"},
+    "🎙️ 온스테인 속보 (Ornstein)": {"url": "https://news.google.com/rss/search?q=%22David+Ornstein%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "데이비드 온스테인 실시간"},
+    "🎙️ 플레텐베르크 속보 (Sky DE)": {"url": "https://news.google.com/rss/search?q=%22Florian+Plettenberg%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "플레텐베르크 실시간"},
+    "BBC Sport (영국)": {"url": "https://feeds.bbci.co.uk/sport/football/rss.xml", "tier": 1, "note": "영국 공영방송"},
     "BBC Scotland (스코틀랜드)": {"url": "https://feeds.bbci.co.uk/sport/scotland/football/rss.xml", "tier": 1, "note": "스코틀랜드 최상위"},
-    "The Athletic (글로벌)": {"url": "https://www.nytimes.com/athletic/rss/football/", "tier": 1, "note": "온스테인 등 1티어 기자진"},
+    "The Athletic (글로벌)": {"url": "https://www.nytimes.com/athletic/rss/football/", "tier": 1, "note": "1티어 기자진"},
     "The Guardian (영국)": {"url": "https://www.theguardian.com/football/rss", "tier": 1, "note": "영국 정론지"},
-    "Sky Sports (영국)": {"url": "https://www.skysports.com/rss/11095", "tier": 2, "note": "영국 대표 스포츠 방송"},
-    "ESPN Soccer (글로벌)": {"url": "https://www.espn.com/espn/rss/soccer/news", "tier": 2, "note": "글로벌 스포츠 매체"},
-    "Evening Standard (런던)": {"url": "https://www.standard.co.uk/sport/football/rss", "tier": 2, "note": "런던 구단 강점"},
-    "Football.london (런던)": {"url": "https://www.football.london/all-about/transfer-news?service=rss", "tier": 2, "note": "런던 전담 기자진"},
-    "Football Italia (이탈리아)": {"url": "https://www.football-italia.net/feed/", "tier": 2, "note": "세리에A 종합"},
-    "Get Football Italy (이탈리아)": {"url": "https://www.getfootballnewsitaly.com/feed/", "tier": 2, "note": "이탈리아 현지 요약"},
-    "Football Espana (스페인)": {"url": "https://www.football-espana.net/feed", "tier": 2, "note": "라리가 종합"},
-    "Get Football Spain (스페인)": {"url": "https://www.getfootballnewsspain.com/feed/", "tier": 2, "note": "스페인 현지 요약"},
-    "Diario AS (스페인)": {"url": "https://en.as.com/rss/soccer/index.xml", "tier": 2, "note": "스페인 주요 스포츠지"},
-    "GGFN (독일 분데스리가)": {"url": "https://www.getfootballnewsgermany.com/feed/", "tier": 2, "note": "독일 현지 종합"},
-    "GFFN (프랑스 리그1)": {"url": "https://www.getfootballnewsfrance.com/feed/", "tier": 2, "note": "프랑스 현지 종합"},
-    "Get Football Benelux (네/벨)": {"url": "https://getfootballnewsbene.com/feed/", "tier": 2, "note": "네덜란드·벨기에 유망주"},
+    "Sky Sports (영국)": {"url": "https://www.skysports.com/rss/11095", "tier": 2, "note": "영국 스포츠 방송"},
+    "ESPN Soccer (글로벌)": {"url": "https://www.espn.com/espn/rss/soccer/news", "tier": 2, "note": "글로벌 스포츠"},
+    "Evening Standard (런던)": {"url": "https://www.standard.co.uk/sport/football/rss", "tier": 2, "note": "런던 구단"},
+    "Football.london (런던)": {"url": "https://www.football.london/all-about/transfer-news?service=rss", "tier": 2, "note": "런던 전담"},
+    "Football Italia (이탈리아)": {"url": "https://www.football-italia.net/feed/", "tier": 2, "note": "세리에A"},
+    "Get Football Italy (이탈리아)": {"url": "https://www.getfootballnewsitaly.com/feed/", "tier": 2, "note": "이탈리아 요약"},
+    "Football Espana (스페인)": {"url": "https://www.football-espana.net/feed", "tier": 2, "note": "라리가"},
+    "Get Football Spain (스페인)": {"url": "https://www.getfootballnewsspain.com/feed/", "tier": 2, "note": "스페인 요약"},
+    "Diario AS (스페인)": {"url": "https://en.as.com/rss/soccer/index.xml", "tier": 2, "note": "스페인 스포츠지"},
+    "GGFN (독일 분데스리가)": {"url": "https://www.getfootballnewsgermany.com/feed/", "tier": 2, "note": "독일 종합"},
+    "GFFN (프랑스 리그1)": {"url": "https://www.getfootballnewsfrance.com/feed/", "tier": 2, "note": "프랑스 종합"},
+    "Get Football Benelux (네/벨)": {"url": "https://getfootballnewsbene.com/feed/", "tier": 2, "note": "네덜란드·벨기에"},
     "Football Oranje (네덜란드)": {"url": "https://www.football-oranje.com/feed/", "tier": 2, "note": "네덜란드 전문"},
-    "PortuGOAL (포르투갈)": {"url": "https://portugoal.net/index.php?format=feed&type=rss", "tier": 2, "note": "포르투갈 리그 전문"},
-    "Turkish Football (튀르키예)": {"url": "https://turkish-football.com/feed/", "tier": 2, "note": "튀르키예 리그 전문"},
-    "Mirror Transfer (영국)": {"url": "https://www.mirror.co.uk/sport/football/transfer-news/?service=rss", "tier": 3, "note": "영국 타블로이드"},
+    "PortuGOAL (포르투갈)": {"url": "https://portugoal.net/index.php?format=feed&type=rss", "tier": 2, "note": "포르투갈 전문"},
+    "Turkish Football (튀르키예)": {"url": "https://turkish-football.com/feed/", "tier": 2, "note": "튀르키예 전문"},
+    "Mirror Transfer (영국)": {"url": "https://www.mirror.co.uk/sport/football/transfer-news/?service=rss", "tier": 3, "note": "타블로이드"},
     "talkSPORT (영국)": {"url": "https://talksport.com/football/feed/", "tier": 3, "note": "라디오 속보"},
-    "Metro Football (영국)": {"url": "https://metro.co.uk/sport/football/feed/", "tier": 3, "note": "인용 루머 다수"},
-    "Daily Mail Football (영국)": {"url": "https://www.dailymail.co.uk/sport/football/index.rss", "tier": 3, "note": "전담 기자 외 주의"},
-    "TEAMtalk (영국)": {"url": "https://www.teamtalk.com/feed", "tier": 3, "note": "이적 루머 전문"},
-    "CaughtOffside (영국/이적)": {"url": "https://www.caughtoffside.com/feed/", "tier": 3, "note": "로마노 칼럼 외 주의"},
+    "Metro Football (영국)": {"url": "https://metro.co.uk/sport/football/feed/", "tier": 3, "note": "인용 루머"},
+    "Daily Mail Football (영국)": {"url": "https://www.dailymail.co.uk/sport/football/index.rss", "tier": 3, "note": "전담 외 주의"},
+    "TEAMtalk (영국)": {"url": "https://www.teamtalk.com/feed", "tier": 3, "note": "이적 루머"},
+    "CaughtOffside (영국/이적)": {"url": "https://www.caughtoffside.com/feed/", "tier": 3, "note": "칼럼 외 주의"},
 }
 
 JOURNALISTS = {
-    "romano": ("파브리지오 로마노", 1, "유럽 전역 / Here We Go"),
-    "ornstein": ("데이비드 온스테인", 1, "EPL 최상위 / The Athletic"),
-    "plettenberg": ("플로리안 플레텐베르크", 1, "분데스리가 / Sky DE"),
-    "di marzio": ("잔루카 디 마르지오", 1, "세리에A / Sky IT"),
-    "moretto": ("마테오 모레토", 1, "스페인·이탈리아 / Relevo"),
-    "paul joyce": ("폴 조이스", 1, "리버풀 전담 / The Times"),
-    "mokbel": ("사미 목벨", 1, "런던 구단 / BBC·Mail"),
-    "simon stone": ("사이먼 스톤", 1, "맨유·맨시티 / BBC"),
-    "john percy": ("존 퍼시", 1, "미들랜즈 / Telegraph"),
-    "alasdair gold": ("알레스데어 골드", 1, "토트넘 전담"),
-    "cortegana": ("마리오 코르테가나", 1, "레알 마드리드 / The Athletic"),
-    "loic tanzi": ("로익 탄지", 1, "프랑스·PSG / L'Equipe"),
-    "fabrice hawkins": ("파브리스 호킨스", 1, "프랑스·PSG / RMC"),
-    "patrick berger": ("파트리크 베르거", 1, "분데스리가 / Sky DE"),
-    "kerry hau": ("케리 하우", 1, "바이에른 뮌헨 / Sky DE"),
-    "james ducker": ("제임스 더커", 1, "맨유·맨시티 / Telegraph"),
-    "paul hirst": ("폴 허스트", 1, "맨유·맨시티 / The Times"),
-    "mike verweij": ("마이크 페르베이", 1, "네덜란드 최상위"),
-    "rik elfrink": ("릭 엘프링크", 1, "PSV·네덜란드 최상위"),
-    "sabuncuoglu": ("야으즈 사분주오을루", 1, "튀르키예 최상위"),
-    "tavolieri": ("사샤 타볼리에리", 1, "벨기에·프랑스권 유망주"),
-    "bruno andrade": ("브루노 안드라데", 1, "포르투갈·브라질 전문"),
-    "matt law": ("맷 로", 2, "첼시·런던 / Telegraph"),
-    "ben jacobs": ("벤 제이콥스", 2, "EPL·사우디"),
-    "kinsella": ("니자르 킨셀라", 2, "첼시 전담 / BBC"),
-    "pedulla": ("알프레도 페둘라", 2, "세리에A"),
-    "gerard romero": ("헤라르드 로메로", 2, "바르셀로나 전문"),
-    "santi aouna": ("산티 아우나", 2, "프랑스·중동"),
-    "dharmesh sheth": ("다르메쉬 셰스", 2, "EPL / Sky Sports"),
-    "alex crook": ("알렉스 크룩", 2, "EPL / talkSPORT"),
-    "melissa reddy": ("멜리사 레디", 2, "리버풀·EPL / Sky Sports"),
-    "pedro sepulveda": ("페드루 세풀베다", 2, "포르투갈 리그 전문"),
-    "ekrem konur": ("에크렘 코누르", 3, "찌라시 비중 높음 주의"),
-    "rudy galetti": ("루디 갈레티", 3, "루머 비중 높음 주의"),
-    "nicolo schira": ("니콜로 스키라", 3, "적중률 편차 큼"),
+    "romano": ("파브리지오 로마노", 1, "유럽 전역"), "ornstein": ("데이비드 온스테인", 1, "EPL 최상위"),
+    "plettenberg": ("플로리안 플레텐베르크", 1, "분데스리가"), "di marzio": ("잔루카 디 마르지오", 1, "세리에A"),
+    "moretto": ("마테오 모레토", 1, "스페인·이탈리아"), "paul joyce": ("폴 조이스", 1, "리버풀 전담"),
+    "mokbel": ("사미 목벨", 1, "런던 구단"), "simon stone": ("사이먼 스톤", 1, "맨유·맨시티"),
+    "john percy": ("존 퍼시", 1, "미들랜즈"), "alasdair gold": ("알레스데어 골드", 1, "토트넘 전담"),
+    "cortegana": ("마리오 코르테가나", 1, "레알 마드리드"), "loic tanzi": ("로익 탄지", 1, "프랑스·PSG"),
+    "fabrice hawkins": ("파브리스 호킨스", 1, "프랑스·PSG"), "patrick berger": ("파트리크 베르거", 1, "분데스리가"),
+    "kerry hau": ("케리 하우", 1, "뮌헨"), "james ducker": ("제임스 더커", 1, "맨유·맨시티"),
+    "paul hirst": ("폴 허스트", 1, "맨유·맨시티"), "mike verweij": ("마이크 페르베이", 1, "네덜란드"),
+    "rik elfrink": ("릭 엘프링크", 1, "PSV"), "sabuncuoglu": ("야으즈 사분주오을루", 1, "튀르키예"),
+    "tavolieri": ("사샤 타볼리에리", 1, "벨기에"), "bruno andrade": ("브루노 안드라데", 1, "포르투갈·브라질"),
+    "matt law": ("맷 로", 2, "첼시·런던"), "ben jacobs": ("벤 제이콥스", 2, "EPL·사우디"),
+    "kinsella": ("니자르 킨셀라", 2, "첼시"), "pedulla": ("알프레도 페둘라", 2, "세리에A"),
+    "gerard romero": ("헤라르드 로메로", 2, "바르셀로나"), "santi aouna": ("산티 아우나", 2, "프랑스·중동"),
+    "dharmesh sheth": ("다르메쉬 셰스", 2, "Sky Sports"), "alex crook": ("알렉스 크룩", 2, "talkSPORT"),
+    "melissa reddy": ("멜리사 레디", 2, "리버풀·EPL"), "pedro sepulveda": ("페드루 세풀베다", 2, "포르투갈"),
+    "ekrem konur": ("에크렘 코누르", 3, "루머 주의"), "rudy galetti": ("루디 갈레티", 3, "루머 주의"),
+    "nicolo schira": ("니콜로 스키라", 3, "편차 큼"),
 }
 
 TIER_META = {
-    1: {"badge": "🟢 Tier 1 (최상위)", "short": "Tier 1 (최상위 공신력)", "css": "badge-t1", "score": "9.2", "pct": "92%", "color": "#10b981", "comment": "유럽 최상위 공신력 소스입니다. 실제 협상 및 이적 성사 가능성이 매우 높습니다."},
-    2: {"badge": "🟡 Tier 2 (신뢰도 높음)", "short": "Tier 2 (높은 신뢰도)", "css": "badge-t2", "score": "7.5", "pct": "75%", "color": "#f59e0b", "comment": "현지 유력지·전담 기자 기반 보도입니다. 구단의 구체적 관심 또는 접촉 단계입니다."},
-    3: {"badge": "🔴 Tier 3 (루머 주의)", "short": "Tier 3 (루머·교차검증 필요)", "css": "badge-t3", "score": "4.5", "pct": "45%", "color": "#ef4444", "comment": "속보성 타블로이드·루머 매체입니다. 1~2티어 후속 보도로 교차 검증이 필요합니다."},
+    1: {"badge": "🟢 Tier 1 (최상위)", "short": "Tier 1 (최상위 공신력)", "css": "badge-t1", "score": "9.2", "pct": "92%", "color": "#10b981", "comment": "유럽 최상위 공신력 소스입니다. 실제 협상 및 성사 가능성이 매우 높습니다."},
+    2: {"badge": "🟡 Tier 2 (신뢰도 높음)", "short": "Tier 2 (높은 신뢰도)", "css": "badge-t2", "score": "7.5", "pct": "75%", "color": "#f59e0b", "comment": "현지 유력지·전담 기자 기반 보도입니다. 구체적 관심 또는 접촉 단계입니다."},
+    3: {"badge": "🔴 Tier 3 (루머 주의)", "short": "Tier 3 (루머·교차검증 필요)", "css": "badge-t3", "score": "4.5", "pct": "45%", "color": "#ef4444", "comment": "속보성 타블로이드·루머 매체입니다. 1~2티어 교차 검증이 필요합니다."},
 }
 
 CLUB_DB = {
@@ -185,23 +177,21 @@ EXCLUDE_KW = [
     "world cup", "referee", "var ", "red card", "injury", "injured", "ruled out", "women's", "wsl"
 ]
 
-# 2. Gemini API 공통 호출
+# 2. Gemini API 호출 (단건 분석 / 1분 브리핑 / 구단 전용 총정리)
 def call_gemini(api_key: str, primary_model: str, prompt: str, json_mode: bool = True):
     fallback = "gemini-3.8-flash" if primary_model == "gemini-3.5-flash-lite" else "gemini-3.5-flash-lite"
     last_err = ""
     for m in [primary_model, fallback]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={api_key.strip()}"
         cfg = {"temperature": 0.25}
-        if json_mode:
-            cfg["responseMimeType"] = "application/json"
+        if json_mode: cfg["responseMimeType"] = "application/json"
         try:
             r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": cfg}, timeout=25)
             if r.status_code == 200:
                 txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
                 return (json.loads(txt) if json_mode else txt), m, None
             elif r.status_code == 429:
-                last_err = f"{m} 한도 초과(429)"
-                continue
+                last_err = f"{m} 한도 초과(429)"; continue
             else:
                 last_err = f"{m} 오류({r.status_code})"
         except Exception as e:
@@ -213,11 +203,9 @@ def fetch_article_body(url: str, fallback: str = "") -> str:
         r = requests.get(url, headers=HEADERS, timeout=8)
         if r.status_code == 200:
             soup = BeautifulSoup(r.text, "html.parser")
-            for t in soup(["script", "style", "nav", "header", "footer", "aside"]):
-                t.decompose()
-            ps = [p.get_text(" ", strip=True) for p in soup.find_all("p") if len(p.get_text(strip=True)) > 40]
-            if len("\n".join(ps)) > 150:
-                return "\n".join(ps)[:4000]
+            for t in soup(["script", "style", "nav", "header", "footer", "aside"]): t.decompose()
+            ps = [p.get_text(" ", strip=True) for p in soup.find_all("p") if len(p.get_text(" ", strip=True)) > 40]
+            if len("\n".join(ps)) > 150: return "\n".join(ps)[:4000]
     except Exception:
         pass
     return re.sub(r"<[^>]+>", " ", fallback or "").strip()[:2000]
@@ -227,20 +215,9 @@ def analyze_article(api_key: str, model: str, item: dict, body: str):
 언론사: {item['source']} (Tier {item['tier']}) / 원문 제목: {item['title_en']}
 원문 본문: {body if body else '(본문 수집 불가 - 제목 기준 분석)'}
 JSON 키:
-{{
-  "player_name": "핵심 선수 한글명 (없으면 '복수 선수 / 구단 동향')",
-  "age_pos": "나이·포지션 (없으면 '포지션 미상')",
-  "from_club": "현재 원소속팀 한글명 (없으면 '소속팀 미상')",
-  "to_club": "영입 추진 구단 한글명 (없으면 '복수 구단 관심')",
-  "fee": "이적료/조건 (없으면 '금액 미공개')",
-  "stage": "확정/오피셜, 협상 임박, 오퍼/협상, 재계약 논의, 관심/링크 중 택1",
-  "headline_ko": "카페 게시글 제목용 한 줄 요약",
-  "summary_points": ["핵심 팩트 1", "핵심 팩트 2", "핵심 팩트 3"],
-  "scout_comment": "전술적 배경 및 성사 가능성 2문장"
-}}"""
+{{"player_name":"핵심 선수 한글명","age_pos":"나이·포지션","from_club":"원소속팀 한글명","to_club":"영입 구단 한글명","fee":"이적료/조건","stage":"확정/오피셜, 협상 임박, 오퍼/협상, 재계약 논의, 관심/링크 중 택1","headline_ko":"카페 제목용 한 줄 요약","summary_points":["팩트1","팩트2","팩트3"],"scout_comment":"전술적 배경 및 성사 가능성 2문장"}}"""
     res, used, err = call_gemini(api_key, model, prompt, True)
-    if res:
-        res["_used_model"] = used
+    if res: res["_used_model"] = used
     return res, err
 
 def generate_briefing(api_key: str, model: str, items: list):
@@ -249,7 +226,21 @@ def generate_briefing(api_key: str, model: str, items: list):
     prompt = f"아래 오늘의 유럽 축구 이적시장 핵심 소식으로 카페용 '오늘의 이적시장 1분 브리핑' 글을 작성해 주세요. 제목 1줄 + 핵심 5~6건 번호 정리(각 2줄) + 한 줄 총평과 해시태그.\n{lines}"
     return call_gemini(api_key, model, prompt, False)
 
-# 3. 로고 로드 (드라이브 우선 + 투명 PNG 백업 + 듀얼 로고 매칭)
+def generate_club_roundup(api_key: str, model: str, club_name: str, items: list):
+    club_items = [x for x in items if any(c[0] == club_name for c in x["clubs"])][:12]
+    if not club_items:
+        return None, None, f"현재 불러온 기사 중 '{club_name}' 관련 루머가 없습니다."
+    lines = "\n".join([f"- [Tier {x['tier']}/{x['source']} / {x['stage']}] {x['title_ko']} ({x['title_en']})" for x in club_items])
+    prompt = f"""'{club_name}' 팬 카페에 바로 올릴 수 있는 '오늘의 {club_name} 이적시장 동향 총정리' 게시글을 한국어로 작성해 주세요.
+- 상단 임팩트 있는 제목 1줄
+- 영입(IN) / 방출·재계약(OUT) 또는 중요도 순으로 핵심 소식 정리
+- 공신력(Tier) 언급 및 마지막에 구단 이적시장 한 줄 총평과 해시태그 포함
+
+[{club_name} 관련 최신 루머]
+{lines}"""
+    return call_gemini(api_key, model, prompt, False)
+
+# 3. 로고 로드 (드라이브 + 투명 PNG 백업 + 듀얼 로고)
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_gdrive_logos(folder_url: str) -> dict:
     m = re.search(r"folders/([a-zA-Z0-9_-]+)", folder_url)
@@ -321,14 +312,13 @@ def detect_clubs(title_en: str, title_ko: str, glogos: dict):
     t_en, t_ko = title_en.lower(), title_ko.replace(" ", "").lower()
     found = {}
     for k, (kr, aliases, fb) in CLUB_DB.items():
-        if k in t_en and kr not in found:
-            found[kr] = (find_fid(aliases, glogos), fb)
+        if k in t_en and kr not in found: found[kr] = (find_fid(aliases, glogos), fb)
     for gk, fid in glogos.items():
         if len(gk) >= 2 and gk in t_ko and not any(gk in x.replace(" ", "").lower() for x in found):
             found[gk] = (fid, None)
     return [(k, v[0], v[1]) for k, v in found.items()]
 
-# 4. 번역 · RSS 수집 · 기자 감지(제목+작성자+요약) · 교차 보도
+# 4. 번역 · RSS 수집 · 기자 감지
 def translate_one(text: str) -> str:
     try:
         r = requests.get("https://translate.googleapis.com/translate_a/single", params={"client":"gtx","sl":"auto","tl":"ko","dt":"t","q":text}, headers=HEADERS, timeout=5)
@@ -337,10 +327,8 @@ def translate_one(text: str) -> str:
             if tr: return tr
     except Exception:
         pass
-    try:
-        return GoogleTranslator(source="auto", target="ko").translate(text) or text
-    except Exception:
-        return text
+    try: return GoogleTranslator(source="auto", target="ko").translate(text) or text
+    except Exception: return text
 
 def translate_batch(texts: list) -> dict:
     cache = st.session_state.setdefault("ko_cache", {})
@@ -361,11 +349,16 @@ def parse_dt(s: str):
     try:
         dt = parsedate_to_datetime(s)
         return (dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt).astimezone(KST)
-    except Exception:
-        return datetime(1970, 1, 1, tzinfo=KST)
+    except Exception: return datetime(1970, 1, 1, tzinfo=KST)
+
+def hours_ago(dt: datetime) -> float:
+    if dt.year <= 1970:
+        return 999999.0
+    return max(0.0, (datetime.now(KST) - dt).total_seconds() / 3600.0)
 
 def rel_time(dt: datetime) -> str:
     s = int((datetime.now(KST) - dt).total_seconds())
+    if dt.year <= 1970: return "시간 미상"
     if s < 0: return "방금 전"
     if s < 3600: return f"{max(1, s//60)}분 전"
     if s < 86400: return f"{s//3600}시간 전"
@@ -392,14 +385,12 @@ def fetch_one(src: str, meta: dict, strict: bool):
         r = requests.get(meta["url"], headers=HEADERS, timeout=8)
         r.raise_for_status()
         for e in feedparser.parse(r.content).entries:
-            title = e.get("title", "").strip()
-            tl = title.lower()
+            title = e.get("title", "").strip(); tl = title.lower()
             if any(x in tl for x in EXCLUDE_KW): continue
             has_p = any(p in tl for p in STRICT_PHRASES)
             if not (has_p if strict else (has_p or any(k in tl for k in ("sign","deal","bid","loan","target")))): continue
             dt = parse_dt(e.get("published", e.get("updated", "")))
-            author = e.get("author", "")
-            summary = e.get("summary", "")
+            author, summary = e.get("author", ""), e.get("summary", "")
             journo = detect_journalist(f"{src} {title} {author} {summary}")
             items.append({
                 "source": src, "source_note": meta["note"], "journalist": journo,
@@ -407,7 +398,8 @@ def fetch_one(src: str, meta: dict, strict: bool):
                 "fee": extract_fee(title), "stage": detect_stage(title),
                 "title_en": title, "summary_rss": summary,
                 "published_kst": dt.strftime("%Y-%m-%d %H:%M KST"),
-                "rel_time": rel_time(dt), "dt": dt, "link": e.get("link", ""),
+                "rel_time": rel_time(dt), "hours_ago": hours_ago(dt),
+                "dt": dt, "link": e.get("link", ""),
             })
     except Exception:
         pass
@@ -417,24 +409,19 @@ def fetch_one(src: str, meta: dict, strict: bool):
 def fetch_all(sources, strict: bool):
     res = []
     with ThreadPoolExecutor(max_workers=16) as ex:
-        for f in [ex.submit(fetch_one, s, FEEDS[s], strict) for s in sources]:
-            res.extend(f.result())
+        for f in [ex.submit(fetch_one, s, FEEDS[s], strict) for s in sources]: res.extend(f.result())
     res.sort(key=lambda x: x["dt"], reverse=True)
     return res
 
-# 5. 카페용 듀얼 로고 리포트 카드 + 복붙 텍스트 동시 생성
+# 5. 카페용 듀얼 로고 리포트 카드 + 복붙 텍스트
 def build_cafe_post(item: dict, ai: dict = None) -> str:
     tm = TIER_META[item["tier"]]
     if ai:
         pts = "\n".join([f"• {p}" for p in ai.get("summary_points", [])])
         return (
             f"[{ai.get('stage', item['stage'])}] {ai.get('player_name')} ({ai.get('from_club')} ➔ {ai.get('to_club')})\n"
-            f"📌 {ai.get('headline_ko')}\n\n"
-            f"- 신뢰도: {tm['short']} ({item['source']})\n"
-            f"- 이적료/조건: {ai.get('fee')}\n"
-            f"- 핵심 요약:\n{pts}\n\n"
-            f"💡 관전 포인트: {ai.get('scout_comment')}\n"
-            f"🔗 원문: {item['link']}\n\n"
+            f"📌 {ai.get('headline_ko')}\n\n- 신뢰도: {tm['short']} ({item['source']})\n- 이적료/조건: {ai.get('fee')}\n"
+            f"- 핵심 요약:\n{pts}\n\n💡 관전 포인트: {ai.get('scout_comment')}\n🔗 원문: {item['link']}\n\n"
             f"#해외축구 #이적시장 #{ai.get('player_name','').replace(' ','')} #{ai.get('to_club','').replace(' ','')}"
         )
     return f"[{item['stage']}] {item['title_ko']}\n- 신뢰도: {tm['short']} ({item['source']})\n- 원문: {item['link']}"
@@ -448,17 +435,15 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
         fee_v, stg_v = ai.get("fee", item["fee"]), ai.get("stage", item["stage"])
         head, cmt = ai.get("headline_ko", item["title_ko"]), ai.get("scout_comment", tm["comment"])
         pts_html = "".join([f"<li>{html.escape(p)}</li>" for p in ai.get("summary_points", [])])
-        f_logo = get_logo_by_name(f_club, glogos)
-        t_logo = get_logo_by_name(t_club, glogos) or logo_bytes
+        f_logo, t_logo = get_logo_by_name(f_club, glogos), (get_logo_by_name(t_club, glogos) or logo_bytes)
         f_img = f'<img src="data:image/png;base64,{base64.b64encode(f_logo).decode()}" style="width:20px;height:20px;object-fit:contain;vertical-align:middle;" /> ' if f_logo else ""
         t_img = f'<img src="data:image/png;base64,{base64.b64encode(t_logo).decode()}" style="width:20px;height:20px;object-fit:contain;vertical-align:middle;" /> ' if t_logo else ""
         route_html = f'{f_img}{html.escape(f_club)} ➔ {t_img}{html.escape(t_club)}'
-        main_logo = t_logo or f_logo or logo_bytes
-        ai_tag = f"✨ AI 원문 분석 ({ai.get('_used_model','Gemini')})"
+        main_logo, ai_tag = (t_logo or f_logo or logo_bytes), f"✨ AI 원문 분석 ({ai.get('_used_model','Gemini')})"
     else:
         p_name, age_pos = item["title_ko"], f"{item['source']} 보도"
         fee_v, stg_v, head, cmt = item["fee"], item["stage"], item["title_en"], tm["comment"]
-        pts_html = "<li>[✨ AI 원문 분석] 버튼을 누르면 원문 본문을 읽어 선수명·원소속팀·영입구단·핵심 팩트를 자동으로 채웁니다.</li>"
+        pts_html = "<li>[✨ AI 원문 분석] 버튼을 누르면 원문 본문을 읽어 핵심 팩트를 자동으로 채웁니다.</li>"
         route_html = f"🏟️ {html.escape(' · '.join(c[0] for c in item['clubs']) or '유럽 이적시장')}"
         main_logo, ai_tag = logo_bytes, "기본 리포트 모드"
 
@@ -516,8 +501,11 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
 
 # 6. 사이드바 & 메인 화면
 st.session_state.setdefault("ai_reports", {})
+st.session_state.setdefault("bookmarks", {})
 st.session_state.setdefault("quick_club", "")
-default_key = st.secrets.get("GEMINI_API_KEY", "") if hasattr(st, "secrets") else ""
+st.session_state.setdefault("time_filter", "전체")
+try: default_key = st.secrets.get("GEMINI_API_KEY", "")
+except Exception: default_key = ""
 
 with st.sidebar:
     st.header("🤖 AI 원문 분석 설정")
@@ -529,38 +517,64 @@ with st.sidebar:
     gdrive_logos = load_gdrive_logos(gdrive_url)
     selected_sources = st.multiselect("📰 언론사 & 1티어 기자 피드 (28곳)", list(FEEDS.keys()), default=list(FEEDS.keys()))
     auto_translate = st.toggle("한글 자동 번역 (무료)", value=True)
+    auto_refresh = st.toggle("⏱️ 10분 자동 새로고침", value=False, help="켜두면 10분마다 최신 기사를 자동 갱신합니다. 리포트 작업 중엔 꺼두세요.")
+    if auto_refresh:
+        @st.fragment(run_every="10m")
+        def _ar():
+            if st.session_state.get("_ar_armed"):
+                fetch_all.clear(); st.rerun(scope="app")
+            st.session_state["_ar_armed"] = True
+        _ar()
+    else:
+        st.session_state["_ar_armed"] = False
+    time_filter = st.selectbox("🕒 보도 시간 필터", list(TIME_FILTERS.keys()), index=list(TIME_FILTERS.keys()).index(st.session_state["time_filter"]))
+    st.session_state["time_filter"] = time_filter
     search_query = st.text_input("🔍 선수 / 구단 / 기자 검색", value=st.session_state["quick_club"])
     max_items = st.slider("표시할 최대 기사 수", 10, 100, 35, step=5)
     if st.button("🔄 새로고침 (캐시 초기화)", type="primary", use_container_width=True):
         fetch_all.clear(); load_gdrive_logos.clear(); get_logo_bytes.clear()
         st.session_state["ko_cache"] = {}; st.rerun()
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V6")
-st.caption("1티어 기자 전용 속보 + 25개 언론사 · 교차 보도 감지 · 듀얼 로고 PNG 리포트 + 카페 본문 동시 생성")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V7.1")
+st.caption("1티어 기자 속보 + 25개 언론사 · 시간대별 필터 · 10분 자동갱신 · 포스팅 대기함 · 구단 전용 리포트")
 
 q_clubs = ["전체", "아스널", "맨시티", "맨유", "리버풀", "첼시", "토트넘", "레알마드리드", "바르셀로나", "바이에른뮌헨"]
 q_cols = st.columns(len(q_clubs))
 for i, qc in enumerate(q_clubs):
     if q_cols[i].button(qc, use_container_width=True):
-        st.session_state["quick_club"] = "" if qc == "전체" else qc
-        st.rerun()
+        st.session_state["quick_club"] = "" if qc == "전체" else qc; st.rerun()
 
 with st.spinner("1티어 기자 속보 및 25개 언론사에서 선수 이적 루머를 불러오는 중..."):
-    raw = fetch_all(selected_sources, strict_mode)[:max_items]
+    all_raw = fetch_all(selected_sources, strict_mode)
+
+# 시간대별 건수 요약 바
+t_labels = ["전체", "1시간 이내", "3시간 이내", "6시간 이내", "12시간 이내", "24시간 이내"]
+t_cols = st.columns(len(t_labels))
+for i, lbl in enumerate(t_labels):
+    lim = TIME_FILTERS[lbl]
+    cnt = len(all_raw) if lim is None else sum(1 for x in all_raw if x["hours_ago"] <= lim)
+    btn_type = "primary" if st.session_state["time_filter"] == lbl else "secondary"
+    if t_cols[i].button(f"{lbl} ({cnt})", key=f"tf_{lbl}", type=btn_type, use_container_width=True):
+        st.session_state["time_filter"] = lbl
+        st.rerun()
+
+active_hours = TIME_FILTERS[st.session_state["time_filter"]]
+time_filtered_raw = all_raw if active_hours is None else [x for x in all_raw if x["hours_ago"] <= active_hours]
+raw = time_filtered_raw[:max_items]
 
 ko_map = translate_batch([r["title_en"] for r in raw]) if (auto_translate and raw) else {r["title_en"]: r["title_en"] for r in raw}
 
 club_counter = Counter()
-temp_list = []
+all_enriched = []
 for item in raw:
     t_ko = ko_map.get(item["title_en"], item["title_en"])
     clubs = detect_clubs(item["title_en"], t_ko, gdrive_logos)
     for c in clubs: club_counter[c[0]] += 1
     c_item = item.copy(); c_item["title_ko"] = t_ko; c_item["clubs"] = clubs
-    temp_list.append(c_item)
+    all_enriched.append(c_item)
 
 processed = []
-for item in temp_list:
+for item in all_enriched:
     if search_query:
         q = search_query.lower()
         txt = f"{item['title_en']} {item['title_ko']} {' '.join(c[0] for c in item['clubs'])} {item['journalist']['name'] if item['journalist'] else ''} {item['source']}".lower()
@@ -568,70 +582,94 @@ for item in temp_list:
     item["hot_cnt"] = max([club_counter[c[0]] for c in item["clubs"]], default=0)
     processed.append(item)
 
-with st.expander("🗞️ 오늘의 유럽 이적시장 1분 브리핑 자동 생성 (카페 총정리용)"):
-    if st.button("✨ Tier 1~2 핵심 소식으로 1분 브리핑 작성", type="primary"):
-        if not gemini_key:
-            st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
-        else:
-            with st.spinner("오늘의 핵심 이적 소식을 1분 브리핑으로 정리 중..."):
-                b_txt, b_mod, b_err = generate_briefing(gemini_key, ai_model, processed)
-                if b_txt: st.code(b_txt, language=None)
-                else: st.error(f"생성 실패: {b_err}")
+c_b1, c_b2 = st.columns(2)
+with c_b1:
+    with st.expander("🗞️ 오늘의 유럽 이적시장 1분 브리핑"):
+        if st.button("✨ Tier 1~2 핵심 소식 1분 브리핑 생성", type="primary", use_container_width=True):
+            if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
+            else:
+                with st.spinner("1분 브리핑 작성 중..."):
+                    b_txt, _, b_err = generate_briefing(gemini_key, ai_model, all_enriched)
+                    if b_txt: st.code(b_txt, language=None)
+                    else: st.error(f"생성 실패: {b_err}")
+with c_b2:
+    with st.expander("🏟️ 구단 전용 이적 동향 총정리"):
+        avail_clubs = [c for c, _ in club_counter.most_common()] or q_clubs[1:]
+        target_club = st.selectbox("총정리할 구단 선택", avail_clubs, label_visibility="collapsed")
+        if st.button(f"✨ '{target_club}' 이적 동향 총정리 생성", type="primary", use_container_width=True):
+            if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
+            else:
+                with st.spinner(f"{target_club} 최신 루머 종합 중..."):
+                    c_txt, _, c_err = generate_club_roundup(gemini_key, ai_model, target_club, all_enriched)
+                    if c_txt: st.code(c_txt, language=None)
+                    else: st.error(f"생성 실패: {c_err}")
 
 t1, t2, t3 = sum(x["tier"]==1 for x in processed), sum(x["tier"]==2 for x in processed), sum(x["tier"]==3 for x in processed)
+bm_cnt = len(st.session_state["bookmarks"])
 k1, k2, k3, k4 = st.columns(4)
-k1.markdown(f'<div class="kpi-card"><div class="kpi-label">선별된 선수 이적 루머</div><div class="kpi-value">{len(processed)}건</div></div>', unsafe_allow_html=True)
-k2.markdown(f'<div class="kpi-card"><div class="kpi-label">🟢 Tier 1 (최상위/기자)</div><div class="kpi-value" style="color:#10b981;">{t1}건</div></div>', unsafe_allow_html=True)
+k1.markdown(f'<div class="kpi-card"><div class="kpi-label">선별된 루머 ({st.session_state["time_filter"]})</div><div class="kpi-value">{len(processed)}건</div></div>', unsafe_allow_html=True)
+k2.markdown(f'<div class="kpi-card"><div class="kpi-label">🟢 Tier 1 (최상위)</div><div class="kpi-value" style="color:#10b981;">{t1}건</div></div>', unsafe_allow_html=True)
 k3.markdown(f'<div class="kpi-card"><div class="kpi-label">🟡 Tier 2 (신뢰도 높음)</div><div class="kpi-value" style="color:#f59e0b;">{t2}건</div></div>', unsafe_allow_html=True)
-k4.markdown(f'<div class="kpi-card"><div class="kpi-label">🔴 Tier 3 (루머 주의)</div><div class="kpi-value" style="color:#ef4444;">{t3}건</div></div>', unsafe_allow_html=True)
+k4.markdown(f'<div class="kpi-card"><div class="kpi-label">⭐ 포스팅 대기함</div><div class="kpi-value" style="color:#eab308;">{bm_cnt}건</div></div>', unsafe_allow_html=True)
 st.write("")
 
-tab_all, tab_t1, tab_t2, tab_t3 = st.tabs([f"📋 전체 ({len(processed)})", f"🟢 Tier 1 ({t1})", f"🟡 Tier 2 ({t2})", f"🔴 Tier 3 ({t3})"])
+tab_all, tab_t1, tab_t2, tab_t3, tab_bm = st.tabs([
+    f"📋 전체 ({len(processed)})", f"🟢 Tier 1 ({t1})", f"🟡 Tier 2 ({t2})", f"🔴 Tier 3 ({t3})", f"⭐ 포스팅 대기함 ({bm_cnt})"
+])
 
 def render_list(items: list, prefix: str):
     if not items:
-        st.info("조건에 맞는 선수 이적 루머가 없습니다."); return
+        st.info("표시할 기사가 없습니다."); return
     for idx, item in enumerate(items):
         with st.container(border=True):
-            c_logo, c_body = st.columns([1, 11], vertical_alignment="center")
+            c_logo, c_body, c_act = st.columns([1, 10, 1.4], vertical_alignment="center")
             l_bytes = None
             with c_logo:
                 for _, fid, fb in item["clubs"]:
                     l_bytes = get_logo_bytes(fid, fb)
-                    if l_bytes: st.image(l_bytes, width=56); break
+                    if l_bytes: st.image(l_bytes, width=54); break
                 if not l_bytes:
-                    st.markdown("<div style='font-size:2.2rem;text-align:center;'>⚽</div>", unsafe_allow_html=True)
+                    st.markdown("<div style='font-size:2.1rem;text-align:center;'>⚽</div>", unsafe_allow_html=True)
+            with c_act:
+                rk = item["link"]
+                is_bm = rk in st.session_state["bookmarks"]
+                if st.button("⭐ 해제" if is_bm else "☆ 대기함", key=f"bm_{prefix}_{idx}", use_container_width=True):
+                    if is_bm: st.session_state["bookmarks"].pop(rk, None)
+                    else: st.session_state["bookmarks"][rk] = item
+                    st.rerun()
             with c_body:
                 tm = TIER_META[item["tier"]]
                 c_html = "".join([f'<span class="badge-club">#{html.escape(c[0])}</span>' for c in item["clubs"]])
                 j_html = f'<span class="badge-journo">🎙️ {html.escape(item["journalist"]["name"])}</span>' if item["journalist"] else ""
-                h_html = f'<span class="badge-hot">🔥 {item["hot_cnt"]}건 동시 언급</span>' if item["hot_cnt"] >= 3 else ""
+                h_html = f'<span class="badge-hot">🔥 {item.get("hot_cnt",0)}건 동시 언급</span>' if item.get("hot_cnt", 0) >= 3 else ""
                 st.markdown(
                     f'<div class="tier-bar-{item["tier"]}"><div class="rumor-header">'
-                    f'<span class="badge {tm["css"]}">{tm["badge"]}</span>'
-                    f'<span class="badge-stage">{html.escape(item["stage"])}</span>'
+                    f'<span class="badge {tm["css"]}">{tm["badge"]}</span><span class="badge-stage">{html.escape(item["stage"])}</span>'
                     f'{h_html}<span class="badge-src">{html.escape(item["source"])}</span>{c_html}{j_html}</div>'
                     f'<div class="rumor-title">{html.escape(item["title_ko"])}</div>'
                     f'<div class="rumor-meta">🌐 {html.escape(item["title_en"])} &nbsp;|&nbsp; 💰 {html.escape(item["fee"])} &nbsp;|&nbsp; 🕒 {item["rel_time"]} &nbsp;|&nbsp; '
                     f'<a href="{item["link"]}" target="_blank">원문 보기 ↗</a></div></div>', unsafe_allow_html=True
                 )
-                with st.expander("🎨 카페용 리포트 카드 (듀얼 로고 PNG + 게시글 텍스트)"):
-                    rk = item["link"]
-                    if st.button("✨ 원문 읽고 AI 리포트 & 카페 본문 동시 생성", key=f"ai_{prefix}_{idx}", type="primary"):
-                        if not gemini_key:
-                            st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
-                        else:
-                            with st.spinner("원문 본문 분석 중..."):
-                                body = fetch_article_body(item["link"], item["summary_rss"])
-                                ai_res, err = analyze_article(gemini_key, ai_model, item, body)
-                                if ai_res: st.session_state["ai_reports"][rk] = ai_res
-                                else: st.error(f"AI 분석 실패 ({err})")
-                    ai_data = st.session_state["ai_reports"].get(rk)
-                    render_visual_card(item, l_bytes, f"{prefix}_{idx}", gdrive_logos, ai_data)
-                    st.caption("📋 이미지 아래에 바로 붙여넣을 카페 게시글 텍스트")
-                    st.code(build_cafe_post(item, ai_data), language=None)
+            with st.expander("🎨 카페용 리포트 카드 (듀얼 로고 PNG + 게시글 텍스트)"):
+                if st.button("✨ 원문 읽고 AI 리포트 & 카페 본문 동시 생성", key=f"ai_{prefix}_{idx}", type="primary"):
+                    if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
+                    else:
+                        with st.spinner("원문 본문 분석 중..."):
+                            body = fetch_article_body(item["link"], item["summary_rss"])
+                            ai_res, err = analyze_article(gemini_key, ai_model, item, body)
+                            if ai_res: st.session_state["ai_reports"][rk] = ai_res
+                            else: st.error(f"AI 분석 실패 ({err})")
+                ai_data = st.session_state["ai_reports"].get(rk)
+                render_visual_card(item, l_bytes, f"{prefix}_{idx}", gdrive_logos, ai_data)
+                st.caption("📋 이미지 아래에 바로 붙여넣을 카페 게시글 텍스트")
+                st.code(build_cafe_post(item, ai_data), language=None)
 
 with tab_all: render_list(processed, "all")
 with tab_t1: render_list([x for x in processed if x["tier"] == 1], "t1")
 with tab_t2: render_list([x for x in processed if x["tier"] == 2], "t2")
 with tab_t3: render_list([x for x in processed if x["tier"] == 3], "t3")
+with tab_bm:
+    if st.session_state["bookmarks"] and st.button("🗑️ 대기함 전체 비우기"):
+        st.session_state["bookmarks"] = {}; st.rerun()
+    render_list(list(st.session_state["bookmarks"].values()), "bm")
+    
