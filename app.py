@@ -1,5 +1,5 @@
 import re, os, io, json, html, time, base64
-from collections import deque, Counter, defaultdict
+from collections import deque, Counter
 from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone, timedelta
@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V8.0", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V8.1", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 DEFAULT_GSHEET_WEBHOOK = "https://script.google.com/macros/s/AKfycbxzhNx1tPk9VwMvYO0kt-0SiOYPULcaScyba8IRjgsd9z2nQlveNxXvtme79xcfE2-ZQQ/exec"
@@ -45,6 +45,19 @@ st.markdown("""
 .tier-bar-3 { border-left: 5px solid #ef4444; padding-left: 14px; }
 </style>
 """, unsafe_allow_html=True)
+
+def s_str(val, default="") -> str:
+    if val is None or val == "": return str(default)
+    if isinstance(val, list): return ", ".join(str(x) for x in val if x is not None)
+    return str(val)
+
+def s_esc(val, default="") -> str:
+    return html.escape(s_str(val, default))
+
+def s_list(val) -> list:
+    if isinstance(val, list): return [str(x) for x in val if x is not None and str(x).strip()]
+    if val: return [str(val)]
+    return []
 
 FEEDS = {
     "🎙️ 로마노 속보 (Romano)": {"url": "https://news.google.com/rss/search?q=%22Fabrizio+Romano%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "파브리지오 로마노"},
@@ -209,56 +222,74 @@ EXCLUDE_KW = [
     "world cup", "referee", "var ", "red card", "injury", "injured", "ruled out", "women's", "wsl"
 ]
 
+TOPIC_STOPWORDS = {
+    "transfer", "transfers", "news", "rumour", "rumours", "rumor", "rumors", "gossip", "latest",
+    "update", "report", "reports", "exclusive", "breaking", "official", "confirmed", "here",
+    "deal", "deals", "sign", "signing", "signed", "move", "loan", "free", "contract", "extension",
+    "talks", "offer", "offers", "price", "clause", "release", "asking", "personal", "terms",
+    "linked", "target", "targeting", "interest", "interested", "eyeing", "want", "wants", "race",
+    "close", "agree", "agreed", "willing", "summer", "january", "window", "club", "clubs",
+    "premier", "league", "football", "soccer", "serie", "liga", "bundesliga", "champions",
+    "star", "player", "striker", "midfielder", "defender", "winger", "keeper", "forward",
+    "with", "from", "into", "over", "after", "amid", "back", "could", "would", "will", "make",
+    "join", "leave", "exit", "stay", "still", "next", "season", "first", "more", "than", "that",
+    "this", "have", "been", "they", "their", "about", "what", "when", "where", "which",
+    "romano", "fabrizio", "ornstein", "david", "plettenberg", "florian", "marzio", "moretto",
+    "united", "city", "real", "madrid", "arsenal", "chelsea", "liverpool", "tottenham", "spurs",
+    "manchester", "bayern", "munich", "barcelona", "milan", "inter", "juventus", "napoli",
+    "paris", "saint", "germain", "newcastle", "aston", "villa", "west", "brighton", "everton",
+    "fulham", "crystal", "palace", "brentford", "wolves", "nottingham", "forest", "bournemouth",
+    "atletico", "dortmund", "leverkusen", "leipzig", "roma", "lazio", "atalanta", "sporting",
+    "benfica", "porto", "ajax", "feyenoord", "celtic", "rangers", "fenerbahce", "galatasaray"
+}
+
+def clean_headline(title_en: str) -> str:
+    t = re.sub(r"\s+[-|–—]\s+[^-|–—]+$", "", title_en or "")
+    t = re.sub(r"^[A-Za-z0-9\s.'-]+:\s+", "", t)
+    return t.strip()
+
+def extract_topic_tokens(title_en: str) -> set:
+    cleaned = clean_headline(title_en).lower()
+    words = re.findall(r"[a-z]{4,}", cleaned)
+    return {w for w in words if w not in TOPIC_STOPWORDS}
+
 def is_valid_webhook(url: str) -> bool:
     return bool(url and "script.google.com/macros/s/" in url and url.strip().endswith("/exec"))
 
 @st.cache_data(ttl=120, show_spinner=False)
 def gsheet_load(url: str):
-    if not is_valid_webhook(url):
-        return {"rumors": [], "bookmarks": []}
+    if not is_valid_webhook(url): return {"rumors": [], "bookmarks": []}
     try:
         r = requests.get(url.strip(), timeout=12)
         if r.status_code == 200:
             d = r.json()
-            if isinstance(d, dict) and d.get("status") == "ok":
-                return d
-    except Exception:
-        pass
+            if isinstance(d, dict) and d.get("status") == "ok": return d
+    except Exception: pass
     return {"rumors": [], "bookmarks": []}
 
 def gsheet_post(url: str, payload: dict):
-    if not is_valid_webhook(url):
-        return None
+    if not is_valid_webhook(url): return None
     try:
         r = requests.post(url.strip(), json=payload, timeout=12)
-        if r.status_code == 200:
-            return r.json()
-    except Exception:
-        pass
+        if r.status_code == 200: return r.json()
+    except Exception: pass
     return None
 
 def gsheet_save_rumors(url: str, items: list):
-    if not is_valid_webhook(url) or not items:
-        return 0
+    if not is_valid_webhook(url) or not items: return 0
     saved_set = st.session_state.setdefault("_gs_saved_links", set())
     new_items = []
     for it in items:
         if it["link"] and it["link"] not in saved_set:
             new_items.append({
-                "published_kst": it.get("published_kst", ""),
-                "tier": f"Tier {it.get('tier', '')}",
-                "source": it.get("source", ""),
-                "journalist": it["journalist"]["name"] if it.get("journalist") else "",
-                "stage": it.get("stage", ""),
-                "fee": it.get("fee", ""),
+                "published_kst": it.get("published_kst", ""), "tier": f"Tier {it.get('tier', '')}",
+                "source": it.get("source", ""), "journalist": it["journalist"]["name"] if it.get("journalist") else "",
+                "stage": it.get("stage", ""), "fee": it.get("fee", ""),
                 "clubs": ", ".join(c[0] for c in it.get("clubs", [])),
-                "title_ko": it.get("title_ko", ""),
-                "title_en": it.get("title_en", ""),
-                "link": it.get("link", ""),
+                "title_ko": it.get("title_ko", ""), "title_en": it.get("title_en", ""), "link": it.get("link", ""),
             })
             saved_set.add(it["link"])
-    if not new_items:
-        return 0
+    if not new_items: return 0
     res = gsheet_post(url, {"action": "save_rumors", "items": new_items})
     if res and res.get("status") == "ok":
         gsheet_load.clear()
@@ -270,29 +301,17 @@ def get_available_models(api_key: str) -> list:
     try:
         r = requests.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key.strip()}", timeout=10)
         if r.status_code == 200:
-            avail = [
-                m["name"].replace("models/", "")
-                for m in r.json().get("models", [])
-                if "generateContent" in m.get("supportedGenerationMethods", [])
-                and "gemini" in m["name"].lower()
-            ]
+            avail = [m["name"].replace("models/", "") for m in r.json().get("models", []) if "generateContent" in m.get("supportedGenerationMethods", []) and "gemini" in m["name"].lower()]
             lite = sorted([m for m in avail if "lite" in m.lower() and "tts" not in m.lower()], reverse=True)
             flash = sorted([m for m in avail if "flash" in m.lower() and "lite" not in m.lower() and "tts" not in m.lower() and "image" not in m.lower()], reverse=True)
             return lite + flash or avail
-    except Exception:
-        pass
+    except Exception: pass
     return []
 
 def call_gemini(api_key: str, mode: str, prompt: str, json_mode: bool = True):
     discovered = get_available_models(api_key)
-    if mode == "일반 flash 우선":
-        flash = [m for m in discovered if "lite" not in m.lower()]
-        lite = [m for m in discovered if "lite" in m.lower()]
-        models = flash + lite
-    else:
-        models = discovered
-    if not models:
-        return None, None, "사용 가능한 Gemini 모델을 찾지 못했습니다. API 키를 확인해 주세요."
+    models = ([m for m in discovered if "lite" not in m.lower()] + [m for m in discovered if "lite" in m.lower()]) if mode == "일반 flash 우선" else discovered
+    if not models: return None, None, "사용 가능한 Gemini 모델을 찾지 못했습니다. API 키를 확인해 주세요."
     last_err = ""
     for m in models[:5]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={api_key.strip()}"
@@ -306,16 +325,12 @@ def call_gemini(api_key: str, mode: str, prompt: str, json_mode: bool = True):
                     return (json.loads(txt) if json_mode else txt), m, None
                 elif r.status_code in (429, 503):
                     last_err = f"{m} 일시 혼잡({r.status_code})"
-                    if attempt == 0:
-                        time.sleep(1.5)
-                        continue
+                    if attempt == 0: time.sleep(1.5); continue
                     break
                 else:
-                    last_err = f"{m} 오류({r.status_code})"
-                    break
+                    last_err = f"{m} 오류({r.status_code})"; break
             except Exception as e:
-                last_err = str(e)
-                break
+                last_err = str(e); break
     return None, None, last_err
 
 def fetch_article_body(url: str, fallback: str = "") -> str:
@@ -326,19 +341,17 @@ def fetch_article_body(url: str, fallback: str = "") -> str:
             for t in soup(["script", "style", "nav", "header", "footer", "aside"]): t.decompose()
             ps = [p.get_text(" ", strip=True) for p in soup.find_all("p") if len(p.get_text(" ", strip=True)) > 40]
             if len("\n".join(ps)) > 150: return "\n".join(ps)[:4000]
-    except Exception:
-        pass
+    except Exception: pass
     return re.sub(r"<[^>]+>", " ", fallback or "").strip()[:2000]
 
 def analyze_article(api_key: str, mode: str, item: dict, body: str):
     prompt = f"""유럽 축구 이적시장 전문 애널리스트로서 아래 기사 원문을 읽고 단일 JSON 객체({{...}})로만 응답하세요.
 언론사: {item['source']} (Tier {item['tier']}) / 원문 제목: {item['title_en']}
 원문 본문: {body if body else '(본문 수집 불가 - 제목 기준 분석)'}
-JSON 키:
+JSON 키(모든 값은 빈 문자열이나 문자열로 채우세요):
 {{"player_name":"핵심 선수 한글명","age_pos":"나이·포지션","from_club":"원소속팀 한글명","to_club":"영입 구단 한글명","fee":"이적료/조건","stage":"확정/오피셜, 협상 임박, 오퍼/협상, 재계약 논의, 관심/링크 중 택1","headline_ko":"블로그·카페 제목용 한 줄 요약","title_alt":"블로그 클릭용 제목 후보 2","summary_points":["핵심 팩트 1줄","핵심 팩트 1줄","핵심 팩트 1줄"],"scout_comment":"공신력 및 관전 포인트 1~2문장","hashtags":"#해외축구 #이적시장 #선수명 #구단명 등 6개"}}"""
     res, used, err = call_gemini(api_key, mode, prompt, True)
-    if isinstance(res, list) and res and isinstance(res[0], dict):
-        res = res[0]
+    if isinstance(res, list) and res and isinstance(res[0], dict): res = res[0]
     if isinstance(res, dict):
         res["_used_model"] = used
         return res, err
@@ -352,16 +365,9 @@ def generate_briefing(api_key: str, mode: str, items: list):
 
 def generate_club_roundup(api_key: str, mode: str, club_name: str, items: list):
     club_items = [x for x in items if any(c[0] == club_name for c in x["clubs"])][:12]
-    if not club_items:
-        return None, None, f"현재 불러온 기사 중 '{club_name}' 관련 루머가 없습니다."
+    if not club_items: return None, None, f"현재 불러온 기사 중 '{club_name}' 관련 루머가 없습니다."
     lines = "\n".join([f"- [Tier {x['tier']}/{x['source']} / {x['stage']}] {x['title_ko']} ({x['title_en']})" for x in club_items])
-    prompt = f"""'{club_name}' 팬 카페·블로그에 바로 올릴 수 있는 '오늘의 {club_name} 이적시장 동향 총정리' 게시글을 한국어로 작성해 주세요.
-- 상단 임팩트 있는 제목 1줄
-- 영입(IN) / 방출·재계약(OUT) 또는 중요도 순으로 핵심 소식 정리
-- 공신력(Tier) 언급 및 마지막에 구단 이적시장 한 줄 총평과 해시태그 포함
-
-[{club_name} 관련 최신 루머]
-{lines}"""
+    prompt = f"'{club_name}' 팬 카페·블로그에 바로 올릴 수 있는 '오늘의 {club_name} 이적시장 동향 총정리' 게시글을 한국어로 작성해 주세요.\n- 상단 임팩트 있는 제목 1줄\n- 영입(IN) / 방출·재계약(OUT) 또는 중요도 순으로 핵심 소식 정리\n- 공신력(Tier) 언급 및 마지막에 구단 이적시장 한 줄 총평과 해시태그 포함\n\n[{club_name} 관련 최신 루머]\n{lines}"
     return call_gemini(api_key, mode, prompt, False)
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -374,10 +380,8 @@ def load_gdrive_logos(folder_url: str) -> dict:
         if r.status_code == 200:
             for fid, name in re.findall(r'id="entry-([a-zA-Z0-9_-]+)".*?<div class="flip-entry-title">([^<]+)</div>', r.text, re.S):
                 base, ext = os.path.splitext(html.unescape(name).strip())
-                if ext.lower() in [".png", ".jpg", ".jpeg", ".webp"]:
-                    logos[base.replace(" ", "").lower()] = fid
-    except Exception:
-        pass
+                if ext.lower() in [".png", ".jpg", ".jpeg", ".webp"]: logos[base.replace(" ", "").lower()] = fid
+    except Exception: pass
     return logos
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -387,10 +391,8 @@ def get_logo_bytes(file_id: str = None, fallback_url: str = None):
     for u in urls:
         try:
             r = requests.get(u, headers=HEADERS, timeout=6)
-            if r.status_code == 200:
-                img = Image.open(io.BytesIO(r.content)).convert("RGBA"); break
-        except Exception:
-            continue
+            if r.status_code == 200: img = Image.open(io.BytesIO(r.content)).convert("RGBA"); break
+        except Exception: continue
     if img is None: return None
     img.thumbnail((160, 160), Image.Resampling.LANCZOS)
     w, h = img.size; px = img.load()
@@ -409,8 +411,7 @@ def get_logo_bytes(file_id: str = None, fallback_url: str = None):
         cx, cy = q.popleft(); px[cx,cy] = (0,0,0,0)
         for dx, dy in [(-1,-1),(0,-1),(1,-1),(-1,0),(1,0),(-1,1),(0,1),(1,1)]:
             nx, ny = cx+dx, cy+dy
-            if 0<=nx<w and 0<=ny<h and (nx,ny) not in vis and is_bg(*px[nx,ny]):
-                vis.add((nx,ny)); q.append((nx,ny))
+            if 0<=nx<w and 0<=ny<h and (nx,ny) not in vis and is_bg(*px[nx,ny]): vis.add((nx,ny)); q.append((nx,ny))
     if img.getbbox(): img = img.crop(img.getbbox())
     out = io.BytesIO(); img.save(out, format="PNG"); return out.getvalue()
 
@@ -424,22 +425,29 @@ def find_fid(aliases: list, glogos: dict):
 
 def get_logo_by_name(club_name: str, glogos: dict):
     if not club_name: return None
-    n = club_name.replace(" ", "").lower()
+    n = s_str(club_name).replace(" ", "").lower()
     for _, (_, aliases, fb) in CLUB_DB.items():
         if any(a.replace(" ", "").lower() in n or n in a.replace(" ", "").lower() for a in aliases):
             return get_logo_bytes(find_fid(aliases, glogos), fb)
-    fid = find_fid([club_name], glogos)
+    fid = find_fid([s_str(club_name)], glogos)
     return get_logo_bytes(fid, None) if fid else None
 
 def detect_clubs(title_en: str, title_ko: str, glogos: dict):
-    t_en, t_ko = title_en.lower(), title_ko.replace(" ", "").lower()
+    cleaned_en = clean_headline(title_en).lower()
+    t_ko = (title_ko or "").replace(" ", "").lower()
     found = {}
     for k, (kr, aliases, fb) in CLUB_DB.items():
-        if k in t_en and kr not in found: found[kr] = (find_fid(aliases, glogos), fb)
-    for gk, fid in glogos.items():
-        if len(gk) >= 2 and gk in t_ko and not any(gk in x.replace(" ", "").lower() for x in found):
-            found[gk] = (fid, None)
-    return [(k, v[0], v[1]) for k, v in found.items()]
+        m = re.search(rf"\b{re.escape(k)}\b", cleaned_en)
+        if m:
+            pos = m.start()
+            if kr not in found or pos < found[kr][0]:
+                found[kr] = (pos, find_fid(aliases, glogos), fb)
+    if not found:
+        for gk, fid in glogos.items():
+            if len(gk) >= 2 and gk in t_ko and not any(gk in x.replace(" ", "").lower() for x in found):
+                found[gk] = (999, fid, None)
+    ordered = sorted(found.items(), key=lambda kv: kv[1][0])
+    return [(k, v[1], v[2]) for k, v in ordered]
 
 def translate_one(text: str) -> str:
     try:
@@ -447,8 +455,7 @@ def translate_one(text: str) -> str:
         if r.status_code == 200:
             tr = "".join(p[0] for p in r.json()[0] if p[0]).strip()
             if tr: return tr
-    except Exception:
-        pass
+    except Exception: pass
     try: return GoogleTranslator(source="auto", target="ko").translate(text) or text
     except Exception: return text
 
@@ -474,8 +481,7 @@ def parse_dt(s: str):
     except Exception: return datetime(1970, 1, 1, tzinfo=KST)
 
 def hours_ago(dt: datetime) -> float:
-    if dt.year <= 1970: return 999999.0
-    return max(0.0, (datetime.now(KST) - dt).total_seconds() / 3600.0)
+    return 999999.0 if dt.year <= 1970 else max(0.0, (datetime.now(KST) - dt).total_seconds() / 3600.0)
 
 def rel_time(dt: datetime) -> str:
     s = int((datetime.now(KST) - dt).total_seconds())
@@ -522,8 +528,7 @@ def fetch_one(src: str, meta: dict, strict: bool):
                 "rel_time": rel_time(dt), "hours_ago": hours_ago(dt),
                 "dt": dt, "link": e.get("link", ""),
             })
-    except Exception:
-        pass
+    except Exception: pass
     return items
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -537,29 +542,30 @@ def fetch_all(sources, strict: bool):
 def build_cafe_post(item: dict, ai: dict = None) -> str:
     tm = TIER_META[item["tier"]]
     if ai:
-        pts = "\n".join([f"• {p}" for p in ai.get("summary_points", [])])
-        tags = ai.get("hashtags") or f"#해외축구 #이적시장 #{ai.get('player_name','').replace(' ','')} #{ai.get('to_club','').replace(' ','')}"
-        return (
-            f"[{ai.get('stage', item['stage'])}] {ai.get('player_name')} ({ai.get('from_club')} ➔ {ai.get('to_club')})\n"
-            f"📌 {ai.get('headline_ko')}\n\n- 신뢰도: {tm['short']} ({item['source']})\n- 이적료/조건: {ai.get('fee')}\n"
-            f"- 핵심 요약:\n{pts}\n\n💡 관전 포인트: {ai.get('scout_comment')}\n🔗 원문: {item['link']}\n\n{tags}"
-        )
+        p_name = s_str(ai.get("player_name"), "선수")
+        f_club, t_club = s_str(ai.get("from_club"), "원소속팀"), s_str(ai.get("to_club"), "영입구단")
+        stg_v, fee_v = s_str(ai.get("stage"), item["stage"]), s_str(ai.get("fee"), item["fee"])
+        head = s_str(ai.get("headline_ko"), item["title_ko"])
+        cmt = s_str(ai.get("scout_comment"), tm["comment"])
+        pts = "\n".join([f"• {p}" for p in s_list(ai.get("summary_points"))])
+        tags = s_str(ai.get("hashtags"), f"#해외축구 #이적시장 #{p_name.replace(' ','')} #{t_club.replace(' ','')}")
+        return f"[{stg_v}] {p_name} ({f_club} ➔ {t_club})\n📌 {head}\n\n- 신뢰도: {tm['short']} ({item['source']})\n- 이적료/조건: {fee_v}\n- 핵심 요약:\n{pts}\n\n💡 관전 포인트: {cmt}\n🔗 원문: {item['link']}\n\n{tags}"
     return f"[{item['stage']}] {item['title_ko']}\n- 신뢰도: {tm['short']} ({item['source']})\n- 원문: {item['link']}"
 
 def render_blog_table(item: dict, ai: dict, card_idx: str):
     tm = TIER_META[item["tier"]]
-    p_name = ai.get("player_name", "선수명")
-    age_pos = ai.get("age_pos", "포지션 미상")
-    f_club, t_club = ai.get("from_club", "원소속팀"), ai.get("to_club", "영입구단")
-    fee_v, stg_v = ai.get("fee", item["fee"]), ai.get("stage", item["stage"])
-    head1 = ai.get("headline_ko", item["title_ko"])
-    head2 = ai.get("title_alt", f"[{stg_v}] {p_name}, {t_club} 이적설 핵심 정리")
-    pts = ai.get("summary_points", [])
-    cmt = ai.get("scout_comment", tm["comment"])
-    tags = ai.get("hashtags") or f"#해외축구 #이적시장 #{p_name.replace(' ','')} #{t_club.replace(' ','')}"
-    j_str = item["journalist"]["name"] if item["journalist"] else "현지 취재진"
+    p_name = s_str(ai.get("player_name"), "선수명")
+    age_pos = s_str(ai.get("age_pos"), "포지션 미상")
+    f_club, t_club = s_str(ai.get("from_club"), "원소속팀"), s_str(ai.get("to_club"), "영입구단")
+    fee_v, stg_v = s_str(ai.get("fee"), item["fee"]), s_str(ai.get("stage"), item["stage"])
+    head1 = s_str(ai.get("headline_ko"), item["title_ko"])
+    head2 = s_str(ai.get("title_alt"), f"[{stg_v}] {p_name}, {t_club} 이적설 핵심 정리")
+    pts = s_list(ai.get("summary_points"))
+    cmt = s_str(ai.get("scout_comment"), tm["comment"])
+    tags = s_str(ai.get("hashtags"), f"#해외축구 #이적시장 #{p_name.replace(' ','')} #{t_club.replace(' ','')}")
+    j_str = item["journalist"]["name"] if item.get("journalist") else "현지 취재진"
 
-    pts_li = "".join([f"<li style='margin-bottom:4px;'>{html.escape(p)}</li>" for p in pts])
+    pts_li = "".join([f"<li style='margin-bottom:4px;'>{s_esc(p)}</li>" for p in pts])
     bid = f"bt-{card_idx}"
     components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
     <style>
@@ -569,20 +575,20 @@ def render_blog_table(item: dict, ai: dict, card_idx: str):
       .msg{{margin-left:10px;font-size:12px;color:#10b981;font-weight:700;}}
     </style></head><body>
       <div id="{bid}" class="wrap">
-        <p style="font-size:13px;color:#64748b;margin:0 0 8px 0;">📌 <b>추천 제목 1:</b> {html.escape(head1)}<br>📌 <b>추천 제목 2:</b> {html.escape(head2)}</p>
+        <p style="font-size:13px;color:#64748b;margin:0 0 8px 0;">📌 <b>추천 제목 1:</b> {s_esc(head1)}<br>📌 <b>추천 제목 2:</b> {s_esc(head2)}</p>
         <table style="width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0 14px 0;border:1px solid #cbd5e1;">
           <tbody>
-            <tr><th style="width:24%;background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">⚽ 선수</th><td style="padding:8px 10px;border:1px solid #cbd5e1;"><b>{html.escape(p_name)}</b> ({html.escape(age_pos)})</td></tr>
-            <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">🔄 이적 경로</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{html.escape(f_club)} ➔ <b>{html.escape(t_club)}</b></td></tr>
-            <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">💰 이적료/조건</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{html.escape(fee_v)}</td></tr>
-            <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">📌 진행 단계</th><td style="padding:8px 10px;border:1px solid #cbd5e1;"><b>{html.escape(stg_v)}</b></td></tr>
-            <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">🛡️ 공신력/출처</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{html.escape(tm['short'])} ({html.escape(item['source'])} / {html.escape(j_str)})</td></tr>
+            <tr><th style="width:24%;background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">⚽ 선수</th><td style="padding:8px 10px;border:1px solid #cbd5e1;"><b>{s_esc(p_name)}</b> ({s_esc(age_pos)})</td></tr>
+            <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">🔄 이적 경로</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{s_esc(f_club)} ➔ <b>{s_esc(t_club)}</b></td></tr>
+            <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">💰 이적료/조건</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{s_esc(fee_v)}</td></tr>
+            <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">📌 진행 단계</th><td style="padding:8px 10px;border:1px solid #cbd5e1;"><b>{s_esc(stg_v)}</b></td></tr>
+            <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">🛡️ 공신력/출처</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{s_esc(tm['short'])} ({s_esc(item['source'])} / {s_esc(j_str)})</td></tr>
           </tbody>
         </table>
         <p style="font-size:14px;font-weight:800;margin:0 0 6px 0;">📋 핵심 3줄 요약</p>
         <ul style="margin:0 0 12px 0;padding-left:18px;font-size:13.5px;line-height:1.55;">{pts_li}</ul>
-        <p style="font-size:13.5px;background:#f8fafc;padding:10px 12px;border-left:4px solid {tm['color']};margin:0 0 10px 0;">💡 <b>관전 포인트:</b> {html.escape(cmt)}</p>
-        <p style="font-size:12px;color:#64748b;margin:0;">🔗 원문 출처: {html.escape(item['link'])}<br>{html.escape(tags)}</p>
+        <p style="font-size:13.5px;background:#f8fafc;padding:10px 12px;border-left:4px solid {tm['color']};margin:0 0 10px 0;">💡 <b>관전 포인트:</b> {s_esc(cmt)}</p>
+        <p style="font-size:12px;color:#64748b;margin:0;">🔗 원문 출처: {s_esc(item['link'])}<br>{s_esc(tags)}</p>
       </div>
       <div>
         <button class="btn" onclick="copyBlogTable()">📋 네이버 블로그·티스토리에 표 그대로 복사</button>
@@ -608,23 +614,23 @@ def render_blog_table(item: dict, ai: dict, card_idx: str):
 
 def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: dict = None):
     tm = TIER_META[item["tier"]]; accent = tm["color"]
-    j_str = item["journalist"]["name"] if item["journalist"] else "현지 취재진"
+    j_str = item["journalist"]["name"] if item.get("journalist") else "현지 취재진"
     if ai:
-        p_name, age_pos = ai.get("player_name", "선수명"), ai.get("age_pos", "포지션 미상")
-        f_club, t_club = ai.get("from_club", "원소속팀"), ai.get("to_club", "영입구단")
-        fee_v, stg_v = ai.get("fee", item["fee"]), ai.get("stage", item["stage"])
-        head, cmt = ai.get("headline_ko", item["title_ko"]), ai.get("scout_comment", tm["comment"])
-        pts_html = "".join([f"<li>{html.escape(p)}</li>" for p in ai.get("summary_points", [])])
+        p_name, age_pos = s_str(ai.get("player_name"), "선수명"), s_str(ai.get("age_pos"), "포지션 미상")
+        f_club, t_club = s_str(ai.get("from_club"), "원소속팀"), s_str(ai.get("to_club"), "영입구단")
+        fee_v, stg_v = s_str(ai.get("fee"), item["fee"]), s_str(ai.get("stage"), item["stage"])
+        head, cmt = s_str(ai.get("headline_ko"), item["title_ko"]), s_str(ai.get("scout_comment"), tm["comment"])
+        pts_html = "".join([f"<li>{s_esc(p)}</li>" for p in s_list(ai.get("summary_points"))])
         f_logo, t_logo = get_logo_by_name(f_club, glogos), (get_logo_by_name(t_club, glogos) or logo_bytes)
         f_img = f'<img src="data:image/png;base64,{base64.b64encode(f_logo).decode()}" style="width:20px;height:20px;object-fit:contain;vertical-align:middle;" /> ' if f_logo else ""
         t_img = f'<img src="data:image/png;base64,{base64.b64encode(t_logo).decode()}" style="width:20px;height:20px;object-fit:contain;vertical-align:middle;" /> ' if t_logo else ""
-        route_html = f'{f_img}{html.escape(f_club)} ➔ {t_img}{html.escape(t_club)}'
-        main_logo, ai_tag = (t_logo or f_logo or logo_bytes), f"✨ AI 원문 분석 ({ai.get('_used_model','Gemini')})"
+        route_html = f'{f_img}{s_esc(f_club)} ➔ {t_img}{s_esc(t_club)}'
+        main_logo, ai_tag = (t_logo or f_logo or logo_bytes), f"✨ AI 원문 분석 ({s_str(ai.get('_used_model'), 'Gemini')})"
     else:
         p_name, age_pos = item["title_ko"], f"{item['source']} 보도"
         fee_v, stg_v, head, cmt = item["fee"], item["stage"], item["title_en"], tm["comment"]
         pts_html = "<li>[✨ AI 원문 분석] 버튼을 누르면 원문 본문을 읽어 핵심 팩트를 자동으로 채웁니다.</li>"
-        route_html = f"🏟️ {html.escape(' · '.join(c[0] for c in item['clubs']) or '유럽 이적시장')}"
+        route_html = f"🏟️ {s_esc(' · '.join(c[0] for c in item.get('clubs', [])) or '유럽 이적시장')}"
         main_logo, ai_tag = logo_bytes, "기본 리포트 모드"
 
     l_html = f'<img src="data:image/png;base64,{base64.b64encode(main_logo).decode()}" style="width:58px;height:58px;object-fit:contain;" />' if main_logo else '<div style="font-size:36px;">⚽</div>'
@@ -654,26 +660,26 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
     </style></head><body>
       <div id="{cid}" class="card">
         <div class="top">
-          <div style="display:flex;gap:8px;"><span class="pb">TRANSFER REPORT · {html.escape(stg_v)}</span><span class="pd">{html.escape(ai_tag)}</span></div>
+          <div style="display:flex;gap:8px;"><span class="pb">TRANSFER REPORT · {s_esc(stg_v)}</span><span class="pd">{s_esc(ai_tag)}</span></div>
           <span class="pd">{route_html}</span>
         </div>
         <div class="hero">
           <div class="hl"><div class="lb">{l_html}</div><div>
             <div class="eye">OFFICIAL TRANSFER SCOUTING REPORT</div>
-            <div class="pl">{html.escape(p_name)}</div><div class="hd">{html.escape(head)}</div>
-            <div><span class="sp">👤 {html.escape(age_pos)}</span><span class="sp">📰 {html.escape(item['source'])}</span><span class="sp">🎙️ {html.escape(j_str)}</span></div>
+            <div class="pl">{s_esc(p_name)}</div><div class="hd">{s_esc(head)}</div>
+            <div><span class="sp">👤 {s_esc(age_pos)}</span><span class="sp">📰 {s_esc(item['source'])}</span><span class="sp">🎙️ {s_esc(j_str)}</span></div>
           </div></div>
           <div class="g"><div style="font-size:20px;font-weight:900;color:{accent};">★{tm['score']}</div><div style="font-size:10px;color:#94a3b8;">신뢰도 {tm['pct']}</div></div>
         </div>
         <div class="g4">
           <div class="st"><div style="font-size:11px;color:#94a3b8;">공신력</div><div style="font-size:14px;font-weight:800;color:{accent};">TIER {item['tier']}</div></div>
-          <div class="st"><div style="font-size:11px;color:#94a3b8;">이적료/조건</div><div style="font-size:14px;font-weight:800;color:#38bdf8;">{html.escape(fee_v)}</div></div>
-          <div class="st"><div style="font-size:11px;color:#94a3b8;">진행 단계</div><div style="font-size:14px;font-weight:800;color:#34d399;">{html.escape(stg_v)}</div></div>
-          <div class="st"><div style="font-size:11px;color:#94a3b8;">보도 시각</div><div style="font-size:14px;font-weight:800;">{html.escape(item['rel_time'])}</div></div>
+          <div class="st"><div style="font-size:11px;color:#94a3b8;">이적료/조건</div><div style="font-size:14px;font-weight:800;color:#38bdf8;">{s_esc(fee_v)}</div></div>
+          <div class="st"><div style="font-size:11px;color:#94a3b8;">진행 단계</div><div style="font-size:14px;font-weight:800;color:#34d399;">{s_esc(stg_v)}</div></div>
+          <div class="st"><div style="font-size:11px;color:#94a3b8;">보도 시각</div><div style="font-size:14px;font-weight:800;">{s_esc(item['rel_time'])}</div></div>
         </div>
         <div class="in">
           <div class="pn"><div style="font-size:12px;font-weight:800;color:#38bdf8;margin-bottom:6px;">📌 원문 기반 핵심 요약</div><ul>{pts_html}</ul></div>
-          <div class="pn"><div style="font-size:12px;font-weight:800;color:{accent};margin-bottom:6px;">🛡️ 스카우팅 체크포인트</div><div style="font-size:12.5px;color:#cbd5e1;line-height:1.55;">{html.escape(cmt)}</div></div>
+          <div class="pn"><div style="font-size:12px;font-weight:800;color:{accent};margin-bottom:6px;">🛡️ 스카우팅 체크포인트</div><div style="font-size:12.5px;color:#cbd5e1;line-height:1.55;">{s_esc(cmt)}</div></div>
         </div>
       </div>
       <button class="btn" onclick="html2canvas(document.getElementById('{cid}'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='report_{card_idx}.png';a.href=c.toDataURL();a.click();}})">📸 스카우팅 리포트 PNG 저장</button>
@@ -681,8 +687,8 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
 
 def render_blog_thumb(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: dict = None):
     tm = TIER_META[item["tier"]]; accent = tm["color"]
-    title_main = ai.get("headline_ko", item["title_ko"]) if ai else item["title_ko"]
-    sub_main = f"{ai.get('from_club','')} ➔ {ai.get('to_club','')} · {ai.get('fee', item['fee'])}" if ai else f"{item['source']} · {item['stage']}"
+    title_main = s_str(ai.get("headline_ko"), item["title_ko"]) if ai else item["title_ko"]
+    sub_main = f"{s_str(ai.get('from_club'))} ➔ {s_str(ai.get('to_club'))} · {s_str(ai.get('fee'), item['fee'])}" if ai else f"{item['source']} · {item['stage']}"
     f_logo = get_logo_by_name(ai.get("from_club", ""), glogos) if ai else None
     t_logo = (get_logo_by_name(ai.get("to_club", ""), glogos) if ai else None) or logo_bytes
     logos_html = ""
@@ -702,12 +708,12 @@ def render_blog_thumb(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: d
     </style></head><body>
       <div id="{tid}" class="th">
         <div style="display:flex;justify-content:space-between;align-items:center;">
-          <span class="tag">TIER {item['tier']} · {html.escape(item['stage'])}</span>
+          <span class="tag">TIER {item['tier']} · {s_esc(item['stage'])}</span>
           <div style="display:flex;align-items:center;gap:12px;">{logos_html}</div>
         </div>
         <div>
-          <div class="ttl">{html.escape(title_main)}</div>
-          <div class="sub">{html.escape(sub_main)}</div>
+          <div class="ttl">{s_esc(title_main)}</div>
+          <div class="sub">{s_esc(sub_main)}</div>
         </div>
       </div>
       <button class="btn" onclick="html2canvas(document.getElementById('{tid}'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='blog_thumb_{card_idx}.png';a.href=c.toDataURL();a.click();}})">🖼️ 블로그 대표 썸네일 PNG 저장</button>
@@ -727,10 +733,8 @@ with st.sidebar:
     gemini_key = st.text_input("🔑 Gemini API 키", value=default_key, type="password")
     ai_mode = st.selectbox("⚡ AI 모델 우선순위", ["기본 lite 우선 (한도 넉넉)", "일반 flash 우선"], index=0)
     gsheet_url = st.text_input("📊 구글 시트 웹 앱 URL (/exec)", value=default_gsheet, type="password")
-    if is_valid_webhook(gsheet_url):
-        st.success("📊 구글 시트 연동됨 (자동 누적 저장)")
-    elif gsheet_url:
-        st.warning("⚠️ /exec 로 끝나는 웹 앱 URL을 넣어주세요.")
+    if is_valid_webhook(gsheet_url): st.success("📊 구글 시트 연동됨 (자동 누적 저장)")
+    elif gsheet_url: st.warning("⚠️ /exec 로 끝나는 웹 앱 URL을 넣어주세요.")
     st.divider()
     strict_mode = st.toggle("🎯 엄격한 선수 이적 필터", value=True)
     gdrive_url = st.text_input("📁 구글 드라이브 로고 폴더 URL", value=DEFAULT_GDRIVE_FOLDER)
@@ -739,8 +743,7 @@ with st.sidebar:
     auto_translate = st.toggle("한글 자동 번역 (무료)", value=True)
     auto_refresh = st.toggle("⏱️ 10분 자동 새로고침", value=False, help="켜두면 10분마다 최신 기사를 자동 갱신합니다.")
     if auto_refresh:
-        if "next_refresh_ts" not in st.session_state:
-            st.session_state["next_refresh_ts"] = time.time() + 600
+        if "next_refresh_ts" not in st.session_state: st.session_state["next_refresh_ts"] = time.time() + 600
         target_ms = int(st.session_state["next_refresh_ts"] * 1000)
         components.html(f"""<div id="cd" style="font-family:sans-serif;font-size:13px;font-weight:700;color:#10b981;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);border-radius:8px;padding:6px 10px;text-align:center;">다음 새로고침까지 계산 중...</div>
         <script>
@@ -786,8 +789,8 @@ if is_valid_webhook(gsheet_url) and not st.session_state.get("_bm_synced"):
             }
     st.session_state["_bm_synced"] = True
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V8.0")
-st.caption("구글 시트 영구 누적 DB · 42개 언론사/기자 · 동시 언급 전체 표시 · 블로그 표 요약 · 카운트다운 자동갱신")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V8.1")
+st.caption("구글 시트 영구 DB · 42개 언론사/기자 · 정밀 구단/이슈 동시 보도 매칭 · 블로그 표 요약")
 
 q_clubs = ["전체", "아스널", "맨시티", "맨유", "리버풀", "첼시", "토트넘", "레알마드리드", "바르셀로나", "바이에른뮌헨"]
 q_cols = st.columns(len(q_clubs))
@@ -823,35 +826,38 @@ raw = cond_filtered[:max_items]
 ko_map = translate_batch([r["title_en"] for r in raw]) if (auto_translate and raw) else {r["title_en"]: r["title_en"] for r in raw}
 
 club_counter = Counter()
-club_articles = defaultdict(list)
 all_enriched = []
 for item in raw:
     t_ko = ko_map.get(item["title_en"], item["title_en"])
     clubs = detect_clubs(item["title_en"], t_ko, gdrive_logos)
-    c_item = item.copy(); c_item["title_ko"] = t_ko; c_item["clubs"] = clubs
-    for c in clubs:
-        club_counter[c[0]] += 1
-        club_articles[c[0]].append(c_item)
+    c_item = item.copy()
+    c_item["title_ko"] = t_ko
+    c_item["clubs"] = clubs
+    c_item["club_set"] = {c[0] for c in clubs}
+    c_item["topic_tokens"] = extract_topic_tokens(item["title_en"])
+    for c in clubs: club_counter[c[0]] += 1
     all_enriched.append(c_item)
 
 if is_valid_webhook(gsheet_url) and all_enriched:
     gsheet_save_rumors(gsheet_url, all_enriched)
 
+# 정밀 동시 보도 매칭 (같은 구단 + 동일 핵심 키워드 또는 핵심 키워드 2개 이상 일치)
 processed = []
 for item in all_enriched:
     if search_query:
         q = search_query.lower()
         txt = f"{item['title_en']} {item['title_ko']} {' '.join(c[0] for c in item['clubs'])} {item['journalist']['name'] if item['journalist'] else ''} {item['source']}".lower()
         if q not in txt: continue
-    if item["clubs"]:
-        top_club = max([c[0] for c in item["clubs"]], key=lambda cn: club_counter[cn])
-        item["hot_cnt"] = club_counter[top_club]
-        item["hot_club"] = top_club
-        item["related_articles"] = [a for a in club_articles[top_club] if a["link"] != item["link"]]
-    else:
-        item["hot_cnt"] = 0
-        item["hot_club"] = ""
-        item["related_articles"] = []
+    my_clubs, my_tokens = item["club_set"], item["topic_tokens"]
+    related = []
+    for other in all_enriched:
+        if other["link"] == item["link"]: continue
+        shared_tokens = my_tokens & other["topic_tokens"]
+        if len(shared_tokens) >= 2 or (bool(my_clubs & other["club_set"]) and len(shared_tokens) >= 1):
+            related.append(other)
+    item["related_articles"] = related
+    item["hot_cnt"] = (len(related) + 1) if related else 0
+    item["hot_club"] = item["clubs"][0][0] if item["clubs"] else "동일 이슈"
     processed.append(item)
 
 c_b1, c_b2 = st.columns(2)
@@ -909,9 +915,7 @@ def render_list(items: list, prefix: str):
                 if st.button("⭐ 해제" if is_bm else "☆ 대기함", key=f"bm_{prefix}_{idx}", use_container_width=True):
                     if is_bm:
                         st.session_state["bookmarks"].pop(rk, None)
-                        if is_valid_webhook(gsheet_url):
-                            gsheet_post(gsheet_url, {"action": "remove_bookmark", "link": rk})
-                            gsheet_load.clear()
+                        if is_valid_webhook(gsheet_url): gsheet_post(gsheet_url, {"action": "remove_bookmark", "link": rk}); gsheet_load.clear()
                     else:
                         st.session_state["bookmarks"][rk] = item
                         if is_valid_webhook(gsheet_url):
@@ -924,19 +928,19 @@ def render_list(items: list, prefix: str):
                     st.rerun()
             with c_body:
                 tm = TIER_META[item["tier"]]
-                c_html = "".join([f'<span class="badge-club">#{html.escape(c[0])}</span>' for c in item.get("clubs", [])])
-                j_html = f'<span class="badge-journo">🎙️ {html.escape(item["journalist"]["name"])}</span>' if item.get("journalist") else ""
-                h_html = f'<span class="badge-hot">🔥 {html.escape(item.get("hot_club",""))} {item.get("hot_cnt",0)}건 동시 언급</span>' if item.get("hot_cnt", 0) >= 2 else ""
+                c_html = "".join([f'<span class="badge-club">#{s_esc(c[0])}</span>' for c in item.get("clubs", [])])
+                j_html = f'<span class="badge-journo">🎙️ {s_esc(item["journalist"]["name"])}</span>' if item.get("journalist") else ""
+                h_html = f'<span class="badge-hot">🔥 {s_esc(item.get("hot_club",""))} 관련 {item.get("hot_cnt",0)}건 동시 보도</span>' if item.get("hot_cnt", 0) >= 2 else ""
                 st.markdown(
                     f'<div class="tier-bar-{item["tier"]}"><div class="rumor-header">'
-                    f'<span class="badge {tm["css"]}">{tm["badge"]}</span><span class="badge-stage">{html.escape(item["stage"])}</span>'
-                    f'{h_html}<span class="badge-src">{html.escape(item["source"])}</span>{c_html}{j_html}</div>'
-                    f'<div class="rumor-title">{html.escape(item["title_ko"])}</div>'
-                    f'<div class="rumor-meta">🌐 {html.escape(item["title_en"])} &nbsp;|&nbsp; 💰 {html.escape(item["fee"])} &nbsp;|&nbsp; 🕒 {item["rel_time"]} &nbsp;|&nbsp; '
-                    f'<a href="{item["link"]}" target="_blank">원문 보기 ↗</a></div></div>', unsafe_allow_html=True
+                    f'<span class="badge {tm["css"]}">{tm["badge"]}</span><span class="badge-stage">{s_esc(item["stage"])}</span>'
+                    f'{h_html}<span class="badge-src">{s_esc(item["source"])}</span>{c_html}{j_html}</div>'
+                    f'<div class="rumor-title">{s_esc(item["title_ko"])}</div>'
+                    f'<div class="rumor-meta">🌐 {s_esc(item["title_en"])} &nbsp;|&nbsp; 💰 {s_esc(item["fee"])} &nbsp;|&nbsp; 🕒 {s_esc(item["rel_time"])} &nbsp;|&nbsp; '
+                    f'<a href="{s_esc(item["link"])}" target="_blank">원문 보기 ↗</a></div></div>', unsafe_allow_html=True
                 )
             if item.get("related_articles"):
-                with st.expander(f"🔍 '{item['hot_club']}' 동시 언급된 다른 언론사 전체 보기 ({len(item['related_articles'])}건)"):
+                with st.expander(f"🔍 동일 이슈 동시 보도 언론사 ({len(item['related_articles'])}건)"):
                     for rel in item["related_articles"]:
                         rtm = TIER_META[rel["tier"]]
                         st.markdown(f"- **{rtm['badge']}** `{rel['source']}` ({rel['rel_time']}) — [{rel['title_ko']}]({rel['link']})")
@@ -972,9 +976,7 @@ with tab_t3: render_list([x for x in processed if x["tier"] == 3], "t3")
 with tab_bm:
     if st.session_state["bookmarks"] and st.button("🗑️ 대기함 전체 비우기"):
         st.session_state["bookmarks"] = {}
-        if is_valid_webhook(gsheet_url):
-            gsheet_post(gsheet_url, {"action": "clear_bookmarks"})
-            gsheet_load.clear()
+        if is_valid_webhook(gsheet_url): gsheet_post(gsheet_url, {"action": "clear_bookmarks"}); gsheet_load.clear()
         st.rerun()
     render_list(list(st.session_state["bookmarks"].values()), "bm")
 with tab_hist:
