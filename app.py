@@ -1,6 +1,7 @@
 import re
 import os
 import io
+import json
 import html
 import base64
 from collections import deque
@@ -12,50 +13,31 @@ import streamlit as st
 import streamlit.components.v1 as components
 import requests
 import feedparser
+from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V5", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V5.1", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+KST = timezone(timedelta(hours=9))
 
-# =====================================================================
-# 0. 대시보드 커스텀 스타일 (CSS)
-# =====================================================================
 st.markdown("""
 <style>
 .block-container { padding-top: 1.5rem; padding-bottom: 2rem; }
-.kpi-card {
-    background: rgba(128, 128, 128, 0.08);
-    border: 1px solid rgba(128, 128, 128, 0.18);
-    border-radius: 12px;
-    padding: 14px 18px;
-    text-align: center;
-}
+.kpi-card { background: rgba(128,128,128,0.08); border: 1px solid rgba(128,128,128,0.18); border-radius: 12px; padding: 14px; text-align: center; }
 .kpi-label { font-size: 0.85rem; opacity: 0.75; margin-bottom: 4px; }
-.kpi-value { font-size: 1.65rem; font-weight: 800; }
-.rumor-header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    margin-bottom: 6px;
-    font-size: 0.85rem;
-}
-.badge {
-    display: inline-block;
-    padding: 2px 9px;
-    border-radius: 999px;
-    font-weight: 700;
-    font-size: 0.78rem;
-}
-.badge-t1 { background: rgba(16, 185, 129, 0.16); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.4); }
-.badge-t2 { background: rgba(245, 158, 11, 0.16); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.4); }
-.badge-t3 { background: rgba(239, 68, 68, 0.16); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.4); }
-.badge-src { background: rgba(128, 128, 128, 0.14); border-radius: 6px; padding: 2px 8px; font-weight: 600; }
-.badge-club { background: rgba(59, 130, 246, 0.15); color: #3b82f6; border-radius: 6px; padding: 2px 8px; font-weight: 600; }
-.badge-journo { background: rgba(168, 85, 247, 0.15); color: #a855f7; border-radius: 6px; padding: 2px 8px; font-weight: 600; }
-.badge-stage { background: rgba(6, 182, 212, 0.15); color: #06b6d4; border-radius: 6px; padding: 2px 8px; font-weight: 700; }
+.kpi-value { font-size: 1.6rem; font-weight: 800; }
+.rumor-header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 0.84rem; }
+.badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-weight: 700; font-size: 0.78rem; }
+.badge-t1 { background: rgba(16,185,129,0.16); color: #10b981; border: 1px solid rgba(16,185,129,0.4); }
+.badge-t2 { background: rgba(245,158,11,0.16); color: #f59e0b; border: 1px solid rgba(245,158,11,0.4); }
+.badge-t3 { background: rgba(239,68,68,0.16); color: #ef4444; border: 1px solid rgba(239,68,68,0.4); }
+.badge-src { background: rgba(128,128,128,0.14); border-radius: 6px; padding: 2px 8px; font-weight: 600; }
+.badge-club { background: rgba(59,130,246,0.15); color: #3b82f6; border-radius: 6px; padding: 2px 8px; font-weight: 600; }
+.badge-journo { background: rgba(168,85,247,0.15); color: #a855f7; border-radius: 6px; padding: 2px 8px; font-weight: 600; }
+.badge-stage { background: rgba(6,182,212,0.15); color: #06b6d4; border-radius: 6px; padding: 2px 8px; font-weight: 700; }
 .rumor-title { font-size: 1.12rem; font-weight: 700; margin: 4px 0 6px 0; line-height: 1.45; }
 .rumor-meta { font-size: 0.82rem; opacity: 0.75; }
 .tier-bar-1 { border-left: 5px solid #10b981; padding-left: 14px; }
@@ -65,131 +47,97 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # =====================================================================
-# 1. 유럽 빅리그 + 중소리그 언론사 RSS (25곳)
+# 1. 유럽 빅리그 + 중소리그 언론사 RSS (25곳) & 기자 DB
 # =====================================================================
 FEEDS = {
     "BBC Sport (영국)": {"url": "https://feeds.bbci.co.uk/sport/football/rss.xml", "tier": 1, "note": "영국 공영방송, 최상위 공신력"},
-    "BBC Scotland (스코틀랜드)": {"url": "https://feeds.bbci.co.uk/sport/scotland/football/rss.xml", "tier": 1, "note": "셀틱·레인저스 등 스코틀랜드 최상위"},
-    "The Athletic (글로벌)": {"url": "https://www.nytimes.com/athletic/rss/football/", "tier": 1, "note": "온스테인 등 1티어 기자진 포진"},
+    "BBC Scotland (스코틀랜드)": {"url": "https://feeds.bbci.co.uk/sport/scotland/football/rss.xml", "tier": 1, "note": "스코틀랜드 최상위 공신력"},
+    "The Athletic (글로벌)": {"url": "https://www.nytimes.com/athletic/rss/football/", "tier": 1, "note": "온스테인 등 1티어 기자진"},
     "The Guardian (영국)": {"url": "https://www.theguardian.com/football/rss", "tier": 1, "note": "영국 정론지, 팩트 체크 우수"},
-    "Sky Sports (영국)": {"url": "https://www.skysports.com/rss/11095", "tier": 2, "note": "영국 대표 스포츠 방송, 속보·신뢰도 균형"},
-    "ESPN Soccer (글로벌)": {"url": "https://www.espn.com/espn/rss/soccer/news", "tier": 2, "note": "글로벌 스포츠 매체, 전반적 신뢰도 양호"},
-    "Evening Standard (런던)": {"url": "https://www.standard.co.uk/sport/football/rss", "tier": 2, "note": "아스널·첼시·토트넘 등 런던 구단 강점"},
-    "Football.london (런던)": {"url": "https://www.football.london/all-about/transfer-news?service=rss", "tier": 2, "note": "런던 구단 전담 기자(알레스데어 골드 등)"},
+    "Sky Sports (영국)": {"url": "https://www.skysports.com/rss/11095", "tier": 2, "note": "영국 대표 스포츠 방송"},
+    "ESPN Soccer (글로벌)": {"url": "https://www.espn.com/espn/rss/soccer/news", "tier": 2, "note": "글로벌 스포츠 매체"},
+    "Evening Standard (런던)": {"url": "https://www.standard.co.uk/sport/football/rss", "tier": 2, "note": "런던 구단 강점"},
+    "Football.london (런던)": {"url": "https://www.football.london/all-about/transfer-news?service=rss", "tier": 2, "note": "런던 구단 전담 기자진"},
     "Football Italia (이탈리아)": {"url": "https://www.football-italia.net/feed/", "tier": 2, "note": "세리에A 현지 보도 종합"},
-    "Get Football Italy (이탈리아)": {"url": "https://www.getfootballnewsitaly.com/feed/", "tier": 2, "note": "이탈리아 현지(디마르지오·가제타) 요약"},
+    "Get Football Italy (이탈리아)": {"url": "https://www.getfootballnewsitaly.com/feed/", "tier": 2, "note": "이탈리아 현지 요약"},
     "Football Espana (스페인)": {"url": "https://www.football-espana.net/feed", "tier": 2, "note": "라리가 현지 보도 종합"},
-    "Get Football Spain (스페인)": {"url": "https://www.getfootballnewsspain.com/feed/", "tier": 2, "note": "스페인 현지(렐레보·마르카) 요약"},
-    "Diario AS (스페인)": {"url": "https://en.as.com/rss/soccer/index.xml", "tier": 2, "note": "스페인 주요 스포츠지 (레알·AT 강점)"},
-    "GGFN (독일 분데스리가)": {"url": "https://www.getfootballnewsgermany.com/feed/", "tier": 2, "note": "독일 현지(키커·빌트·스카이독일) 종합"},
-    "GFFN (프랑스 리그1)": {"url": "https://www.getfootballnewsfrance.com/feed/", "tier": 2, "note": "프랑스 현지(레퀴프·RMC) 종합"},
-    "Get Football Benelux (네덜란드/벨기에)": {"url": "https://getfootballnewsbene.com/feed/", "tier": 2, "note": "에레디비시·주필러리그 유망주 이적 강점"},
-    "Football Oranje (네덜란드)": {"url": "https://www.football-oranje.com/feed/", "tier": 2, "note": "아약스·PSV·페예노르트 전문"},
-    "PortuGOAL (포르투갈)": {"url": "https://portugoal.net/index.php?format=feed&type=rss", "tier": 2, "note": "스포르팅·벤피카·포르투 빅리그 진출 소식"},
-    "Turkish Football (튀르키예)": {"url": "https://turkish-football.com/feed/", "tier": 2, "note": "갈라타사라이·페네르바체 등 쉬페르리그 전문"},
-    "Mirror Transfer (영국)": {"url": "https://www.mirror.co.uk/sport/football/transfer-news/?service=rss", "tier": 3, "note": "영국 타블로이드, 루머 비중 높음"},
-    "talkSPORT (영국)": {"url": "https://talksport.com/football/feed/", "tier": 3, "note": "라디오 속보 빠름, 기자별 편차 큼"},
+    "Get Football Spain (스페인)": {"url": "https://www.getfootballnewsspain.com/feed/", "tier": 2, "note": "스페인 현지 요약"},
+    "Diario AS (스페인)": {"url": "https://en.as.com/rss/soccer/index.xml", "tier": 2, "note": "스페인 주요 스포츠지"},
+    "GGFN (독일 분데스리가)": {"url": "https://www.getfootballnewsgermany.com/feed/", "tier": 2, "note": "독일 현지 종합"},
+    "GFFN (프랑스 리그1)": {"url": "https://www.getfootballnewsfrance.com/feed/", "tier": 2, "note": "프랑스 현지 종합"},
+    "Get Football Benelux (네덜란드/벨기에)": {"url": "https://getfootballnewsbene.com/feed/", "tier": 2, "note": "에레디비시·벨기에 유망주"},
+    "Football Oranje (네덜란드)": {"url": "https://www.football-oranje.com/feed/", "tier": 2, "note": "네덜란드 전문"},
+    "PortuGOAL (포르투갈)": {"url": "https://portugoal.net/index.php?format=feed&type=rss", "tier": 2, "note": "포르투갈 리그 전문"},
+    "Turkish Football (튀르키예)": {"url": "https://turkish-football.com/feed/", "tier": 2, "note": "튀르키예 리그 전문"},
+    "Mirror Transfer (영국)": {"url": "https://www.mirror.co.uk/sport/football/transfer-news/?service=rss", "tier": 3, "note": "영국 타블로이드"},
+    "talkSPORT (영국)": {"url": "https://talksport.com/football/feed/", "tier": 3, "note": "속보 빠름, 기자별 편차"},
     "Metro Football (영국)": {"url": "https://metro.co.uk/sport/football/feed/", "tier": 3, "note": "타 매체 인용 루머 다수"},
-    "Daily Mail Football (영국)": {"url": "https://www.dailymail.co.uk/sport/football/index.rss", "tier": 3, "note": "전담 기자(목벨 등) 제외하면 찌라시 주의"},
-    "TEAMtalk (영국)": {"url": "https://www.teamtalk.com/feed", "tier": 3, "note": "이적 루머 전문, 교차 검증 필수"},
-    "CaughtOffside (영국/이적)": {"url": "https://www.caughtoffside.com/feed/", "tier": 3, "note": "로마노 칼럼 외 일반 루머는 교차 검증 필요"},
+    "Daily Mail Football (영국)": {"url": "https://www.dailymail.co.uk/sport/football/index.rss", "tier": 3, "note": "전담 기자 외 찌라시 주의"},
+    "TEAMtalk (영국)": {"url": "https://www.teamtalk.com/feed", "tier": 3, "note": "이적 루머 전문"},
+    "CaughtOffside (영국/이적)": {"url": "https://www.caughtoffside.com/feed/", "tier": 3, "note": "로마노 칼럼 외 교차검증 필요"},
 }
 
-# =====================================================================
-# 2. 유럽 전역 + 중소리그 주요 기자 DB (45명+)
-# =====================================================================
 JOURNALISTS = {
-    "fabrizio romano": ("파브리지오 로마노", 1, "유럽 전역 / Here We Go"),
     "romano": ("파브리지오 로마노", 1, "유럽 전역 / Here We Go"),
-    "david ornstein": ("데이비드 온스테인", 1, "EPL 최상위 / The Athletic"),
     "ornstein": ("데이비드 온스테인", 1, "EPL 최상위 / The Athletic"),
-    "florian plettenberg": ("플로리안 플레텐베르크", 1, "독일 분데스리가 / Sky DE"),
-    "plettenberg": ("플로리안 플레텐베르크", 1, "독일 분데스리가 / Sky DE"),
-    "gianluca di marzio": ("잔루카 디 마르지오", 1, "이탈리아 세리에A / Sky IT"),
-    "di marzio": ("잔루카 디 마르지오", 1, "이탈리아 세리에A / Sky IT"),
-    "matteo moretto": ("마테오 모레토", 1, "스페인·이탈리아 / Relevo"),
+    "plettenberg": ("플로리안 플레텐베르크", 1, "분데스리가 / Sky DE"),
+    "di marzio": ("잔루카 디 마르지오", 1, "세리에A / Sky IT"),
     "moretto": ("마테오 모레토", 1, "스페인·이탈리아 / Relevo"),
-    "paul joyce": ("폴 조이스", 1, "리버풀·에버튼 전담 / The Times"),
-    "sami mokbel": ("사미 목벨", 1, "아스널·런던 구단 / BBC·Mail"),
-    "mokbel": ("사미 목벨", 1, "아스널·런던 구단 / BBC·Mail"),
+    "paul joyce": ("폴 조이스", 1, "리버풀 전담 / The Times"),
+    "mokbel": ("사미 목벨", 1, "런던 구단 / BBC·Mail"),
     "simon stone": ("사이먼 스톤", 1, "맨유·맨시티 / BBC"),
-    "john percy": ("존 퍼시", 1, "미들랜즈 구단 / Telegraph"),
-    "alasdair gold": ("알레스데어 골드", 1, "토트넘 전담 / football.london"),
-    "mario cortegana": ("마리오 코르테가나", 1, "레알 마드리드 전담 / The Athletic"),
-    "cortegana": ("마리오 코르테가나", 1, "레알 마드리드 전담 / The Athletic"),
-    "loic tanzi": ("로익 탄지", 1, "PSG·프랑스 리그1 / L'Equipe"),
-    "fabrice hawkins": ("파브리스 호킨스", 1, "프랑스·PSG / RMC Sport"),
-    "patrick berger": ("파트리크 베르거", 1, "도르트문트·분데스리가 / Sky DE"),
+    "john percy": ("존 퍼시", 1, "미들랜즈 / Telegraph"),
+    "alasdair gold": ("알레스데어 골드", 1, "토트넘 전담"),
+    "cortegana": ("마리오 코르테가나", 1, "레알 마드리드 / The Athletic"),
+    "loic tanzi": ("로익 탄지", 1, "프랑스·PSG / L'Equipe"),
+    "fabrice hawkins": ("파브리스 호킨스", 1, "프랑스·PSG / RMC"),
+    "patrick berger": ("파트리크 베르거", 1, "분데스리가 / Sky DE"),
     "kerry hau": ("케리 하우", 1, "바이에른 뮌헨 / Sky DE"),
     "james ducker": ("제임스 더커", 1, "맨유·맨시티 / Telegraph"),
     "paul hirst": ("폴 허스트", 1, "맨유·맨시티 / The Times"),
-    "mike verweij": ("마이크 페르베이", 1, "아약스·네덜란드 최상위"),
+    "mike verweij": ("마이크 페르베이", 1, "네덜란드 최상위"),
     "rik elfrink": ("릭 엘프링크", 1, "PSV·네덜란드 최상위"),
-    "yagiz sabuncuoglu": ("야으즈 사분주오을루", 1, "튀르키예 최상위"),
     "sabuncuoglu": ("야으즈 사분주오을루", 1, "튀르키예 최상위"),
-    "sacha tavolieri": ("사샤 타볼리에리", 1, "벨기에·프랑스권 유망주 전문"),
-    "tavolieri": ("사샤 타볼리에리", 1, "벨기에·프랑스권 유망주 전문"),
-    "bruno andrade": ("브루노 안드라데", 1, "포르투갈·브라질 리그 전문"),
-    "matt law": ("맷 로", 2, "첼시·런던 구단 / Telegraph"),
-    "ben jacobs": ("벤 제이콥스", 2, "EPL·사우디 리그"),
-    "nizaar kinsella": ("니자르 킨셀라", 2, "첼시 전담 / BBC"),
+    "tavolieri": ("사샤 타볼리에리", 1, "벨기에·프랑스권 유망주"),
+    "bruno andrade": ("브루노 안드라데", 1, "포르투갈·브라질 전문"),
+    "matt law": ("맷 로", 2, "첼시·런던 / Telegraph"),
+    "ben jacobs": ("벤 제이콥스", 2, "EPL·사우디"),
     "kinsella": ("니자르 킨셀라", 2, "첼시 전담 / BBC"),
-    "alfredo pedulla": ("알프레도 페둘라", 2, "이탈리아 세리에A"),
-    "pedulla": ("알프레도 페둘라", 2, "이탈리아 세리에A"),
+    "pedulla": ("알프레도 페둘라", 2, "세리에A"),
     "gerard romero": ("헤라르드 로메로", 2, "바르셀로나 전문"),
-    "toni juanmarti": ("토니 후안마르티", 2, "바르셀로나 / Sport"),
-    "fernando polo": ("페르난도 폴로", 2, "바르셀로나 / Mundo Deportivo"),
-    "jose felix diaz": ("호세 펠릭스 디아스", 2, "레알 마드리드 / Marca"),
-    "santi aouna": ("산티 아우나", 2, "프랑스·중동 / Foot Mercato"),
-    "dharmesh sheth": ("다르메쉬 셰스", 2, "EPL 전반 / Sky Sports"),
+    "santi aouna": ("산티 아우나", 2, "프랑스·중동"),
+    "dharmesh sheth": ("다르메쉬 셰스", 2, "EPL / Sky Sports"),
     "alex crook": ("알렉스 크룩", 2, "EPL / talkSPORT"),
     "melissa reddy": ("멜리사 레디", 2, "리버풀·EPL / Sky Sports"),
-    "miguel delaney": ("미겔 델라니", 2, "EPL / Independent"),
-    "chris wheeler": ("크리스 휠러", 2, "맨유 / Daily Mail"),
     "pedro sepulveda": ("페드루 세풀베다", 2, "포르투갈 리그 전문"),
-    "tim van duijn": ("팀 판 다윈", 2, "네덜란드 에레디비시"),
-    "daniele longo": ("다니엘레 롱고", 2, "AC밀란·세리에A"),
     "ekrem konur": ("에크렘 코누르", 3, "찌라시 비중 높음 주의"),
     "rudy galetti": ("루디 갈레티", 3, "루머 비중 높음 주의"),
-    "graeme bailey": ("그레이엄 베일리", 3, "루머 비중 높음 주의"),
-    "nicolo schira": ("니콜로 스키라", 3, "속보 빠르나 적중률 편차 큼"),
-    "pete o'rourke": ("피트 오루크", 3, "영국 이적 루머"),
+    "nicolo schira": ("니콜로 스키라", 3, "적중률 편차 큼"),
 }
 
 TIER_META = {
-    1: {"badge": "🟢 Tier 1 (최상위)", "short": "Tier 1 (최상위 공신력)", "css": "badge-t1", "score": "9.2", "pct": "92%", "color": "#10b981", "comment": "유럽 최상위 공신력 소스입니다. 실제 협상 및 이적 성사 가능성이 매우 높게 평가됩니다."},
-    2: {"badge": "🟡 Tier 2 (신뢰도 높음)", "short": "Tier 2 (높은 신뢰도)", "css": "badge-t2", "score": "7.5", "pct": "75%", "color": "#f59e0b", "comment": "현지 유력지·전담 기자 기반 보도입니다. 구단의 구체적 관심 또는 접촉 단계로 볼 수 있습니다."},
-    3: {"badge": "🔴 Tier 3 (루머 주의)", "short": "Tier 3 (루머·교차검증 필요)", "css": "badge-t3", "score": "4.5", "pct": "45%", "color": "#ef4444", "comment": "속보성 타블로이드·루머 매체입니다. 1~2티어 후속 보도를 통한 교차 검증이 필요합니다."},
+    1: {"badge": "🟢 Tier 1 (최상위)", "short": "Tier 1 (최상위 공신력)", "css": "badge-t1", "score": "9.2", "pct": "92%", "color": "#10b981", "comment": "유럽 최상위 공신력 소스입니다. 실제 협상 및 이적 성사 가능성이 매우 높습니다."},
+    2: {"badge": "🟡 Tier 2 (신뢰도 높음)", "short": "Tier 2 (높은 신뢰도)", "css": "badge-t2", "score": "7.5", "pct": "75%", "color": "#f59e0b", "comment": "현지 유력지·전담 기자 기반 보도입니다. 구단의 구체적 관심 또는 접촉 단계입니다."},
+    3: {"badge": "🔴 Tier 3 (루머 주의)", "short": "Tier 3 (루머·교차검증 필요)", "css": "badge-t3", "score": "4.5", "pct": "45%", "color": "#ef4444", "comment": "속보성 타블로이드·루머 매체입니다. 1~2티어 후속 보도로 교차 검증이 필요합니다."},
 }
 
 CLUB_NAMES = {
     "arsenal": "아스널", "chelsea": "첼시", "liverpool": "리버풀",
-    "man city": "맨시티", "manchester city": "맨시티",
-    "man utd": "맨유", "manchester united": "맨유",
-    "tottenham": "토트넘", "spurs": "토트넘",
-    "newcastle": "뉴캐슬", "aston villa": "아스톤빌라",
-    "west ham": "웨스트햄", "brighton": "브라이튼",
-    "everton": "에버튼", "fulham": "풀럼",
-    "crystal palace": "크리스탈팰리스", "brentford": "브렌트포드",
-    "wolves": "울버햄튼", "nottingham forest": "노팅엄", "bournemouth": "본머스",
-    "real madrid": "레알마드리드", "barcelona": "바르셀로나",
-    "atletico": "아틀레티코", "sevilla": "세비야", "villarreal": "비야레알",
-    "bayern": "바이에른뮌헨", "dortmund": "도르트문트",
-    "leverkusen": "레버쿠젠", "leipzig": "라이프치히",
-    "juventus": "유벤투스", "ac milan": "AC밀란", "inter": "인터밀란",
-    "napoli": "나폴리", "roma": "AS로마", "lazio": "라치오", "atalanta": "아탈란타",
-    "psg": "PSG", "paris saint-germain": "PSG",
-    "marseille": "마르세유", "lyon": "리옹", "monaco": "모나코",
+    "man city": "맨시티", "manchester city": "맨시티", "man utd": "맨유", "manchester united": "맨유",
+    "tottenham": "토트넘", "spurs": "토트넘", "newcastle": "뉴캐슬", "aston villa": "아스톤빌라",
+    "west ham": "웨스트햄", "brighton": "브라이튼", "everton": "에버튼", "fulham": "풀럼",
+    "crystal palace": "크리스탈팰리스", "brentford": "브렌트포드", "wolves": "울버햄튼",
+    "nottingham forest": "노팅엄", "bournemouth": "본머스",
+    "real madrid": "레알마드리드", "barcelona": "바르셀로나", "atletico": "아틀레티코",
+    "bayern": "바이에른뮌헨", "dortmund": "도르트문트", "leverkusen": "레버쿠젠", "leipzig": "라이프치히",
+    "juventus": "유벤투스", "ac milan": "AC밀란", "inter": "인터밀란", "napoli": "나폴리",
+    "roma": "AS로마", "lazio": "라치오", "atalanta": "아탈란타",
+    "psg": "PSG", "paris saint-germain": "PSG", "marseille": "마르세유", "lyon": "리옹", "monaco": "모나코",
     "sporting": "스포르팅", "benfica": "벤피카", "porto": "포르투",
-    "fenerbahce": "페네르바체", "galatasaray": "갈라타사라이", "besiktas": "베식타스",
-    "ajax": "아약스", "psv": "PSV", "feyenoord": "페예노르트",
-    "celtic": "셀틱", "rangers": "레인저스", "club brugge": "클뤼프브뤼허",
+    "fenerbahce": "페네르바체", "galatasaray": "갈라타사라이", "ajax": "아약스", "psv": "PSV",
+    "feyenoord": "페예노르트", "celtic": "셀틱", "rangers": "레인저스",
 }
 
-# =====================================================================
-# 3. 엄격한 선수 이적 루머 필터링 규칙
-# =====================================================================
-# 선수 이적에 직접 쓰이는 강한 표현
 STRICT_TRANSFER_PHRASES = [
     "here we go", "transfer", "release clause", "buyout clause", "asking price",
     "medical", "loan move", "loan deal", "permanent deal", "swap deal", "free transfer",
@@ -200,7 +148,6 @@ STRICT_TRANSFER_PHRASES = [
     "new deal", "new contract", "contract extension", "extend contract", "willing to pay"
 ]
 
-# 선수 이적이 아닌 잡기사(감독·단장·경기·부상·행정 등) 강력 차단
 EXCLUDE_KEYWORDS = [
     "sign up", "newsletter", "line-ups", "lineups", "podcast", "quiz", "live blog",
     "watch:", "highlights", "match report", "player ratings", "predicted xi",
@@ -212,45 +159,83 @@ EXCLUDE_KEYWORDS = [
     "women's", "wsl", "life as a wag", "hamas", "israel", "politics", "ticket"
 ]
 
-HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-KST = timezone(timedelta(hours=9))
+# =====================================================================
+# 2. 원문 기사 본문 스크래핑 + Gemini Flash-Lite 심층 분석
+# =====================================================================
+def fetch_article_body(url: str, fallback_summary: str = "") -> str:
+    """실제 기사 링크에 접속해 본문 텍스트 추출 (차단 시 RSS 요약문 사용)"""
+    try:
+        res = requests.get(url, headers=HEADERS, timeout=8)
+        if res.status_code == 200:
+            soup = BeautifulSoup(res.text, "html.parser")
+            for tag in soup(["script", "style", "nav", "header", "footer", "aside"]):
+                tag.decompose()
+            paragraphs = [p.get_text(" ", strip=True) for p in soup.find_all("p")]
+            valid_p = [p for p in paragraphs if len(p) > 40]
+            body = "\n".join(valid_p)
+            if len(body) > 150:
+                return body[:4000]
+    except Exception:
+        pass
+    clean_fallback = re.sub(r"<[^>]+>", " ", fallback_summary or "").strip()
+    return clean_fallback[:2000]
 
-def is_strict_player_transfer(title: str, strict_mode: bool = True) -> bool:
-    t = title.lower()
-    if any(ex in t for ex in EXCLUDE_KEYWORDS):
-        return False
-    has_phrase = any(p in t for p in STRICT_TRANSFER_PHRASES)
-    if not strict_mode:
-        return has_phrase or any(k in t for k in ("sign", "deal", "bid", "loan", "target"))
-    return has_phrase
+def analyze_article_with_gemini(api_key: str, primary_model: str, item: dict, article_body: str):
+    """Gemini API로 원문 분석 (1차 모델 한도 초과 시 백업 모델 자동 전환)"""
+    models_to_try = [primary_model]
+    fallback_model = "gemini-2.5-flash" if primary_model == "gemini-2.5-flash-lite" else "gemini-2.5-flash-lite"
+    models_to_try.append(fallback_model)
 
-def extract_fee(title: str) -> str:
-    """기사 제목에서 이적료(€40m, £50m 등) 자동 추출"""
-    m = re.search(r"([€£$]\s?\d+(?:\.\d+)?\s?(?:m|million|k|bn)?)", title, re.I)
-    if m:
-        return m.group(1).strip()
-    t = title.lower()
-    if "free transfer" in t or "free agent" in t:
-        return "FA (이적료 무료)"
-    if "loan" in t:
-        return "임대 (Loan)"
-    return "금액 미공개"
+    prompt = f"""
+당신은 유럽 축구 이적시장 전문 애널리스트입니다. 아래 해외 축구 기사 제목과 원문 본문을 읽고, 한국 축구 팬 카페용 스카우팅 리포트 데이터를 JSON으로만 출력하세요.
 
-def detect_stage(title: str) -> str:
-    """이적 진행 단계 자동 판별"""
-    t = title.lower()
-    if any(k in t for k in ("here we go", "official", "confirmed", "done deal", "completed")):
-        return "확정 / 오피셜"
-    if any(k in t for k in ("medical", "agree deal", "personal terms", "close to signing", "set to sign")):
-        return "협상 임박"
-    if any(k in t for k in ("new deal", "new contract", "contract extension", "extend")):
-        return "재계약 논의"
-    if any(k in t for k in ("bid", "offer", "in talks", "asking price", "release clause")):
-        return "오퍼 / 협상"
-    return "관심 / 링크"
+[기사 정보]
+- 언론사: {item['source']} (Tier {item['tier']})
+- 원문 제목: {item['title_en']}
+- 원문 본문:
+{article_body if article_body else "(본문 수집 불가 - 제목 기준으로만 분석)"}
+
+[출력 JSON 형식 - 반드시 아래 키만 정확히 사용]
+{{
+  "player_name": "기사에서 언급된 핵심 선수 한글명 (여러 명이면 대표 1명, 없으면 '복수 선수 / 구단 동향')",
+  "age_pos": "나이 및 포지션 (예: '만 24세 · 센터백', 기사에 없으면 '포지션 미상')",
+  "from_club": "현재 원소속팀 한글명 (기사에 없으면 '소속팀 미상')",
+  "to_club": "영입 추진 구단 한글명 (기사에 없으면 '복수 구단 관심')",
+  "fee": "기사 본문에 언급된 이적료/계약 조건 (예: '€45m (약 675억 원)', 없으면 '금액 미공개')",
+  "stage": "이적 진행 단계 (확정/오피셜, 협상 임박, 오퍼/협상, 재계약 논의, 관심/링크 중 택1)",
+  "headline_ko": "카페 게시글 제목으로 쓸 임팩트 있는 한국어 한 줄 요약",
+  "summary_points": ["원문 본문 기반 핵심 팩트 1", "핵심 팩트 2", "핵심 팩트 3"],
+  "scout_comment": "전술적 배경, 이적 성사 가능성 및 관전 포인트 2문장"
+}}
+"""
+
+    last_err = ""
+    for model_name in models_to_try:
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key.strip()}"
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}
+        }
+        try:
+            res = requests.post(endpoint, json=payload, timeout=20)
+            if res.status_code == 200:
+                data = res.json()
+                raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
+                parsed = json.loads(raw_text)
+                parsed["_used_model"] = model_name
+                return parsed, None
+            elif res.status_code == 429:
+                last_err = f"{model_name} 무료 한도 초과 (429)"
+                continue  # 백업 모델로 자동 재시도
+            else:
+                last_err = f"{model_name} 오류 ({res.status_code})"
+        except Exception as e:
+            last_err = str(e)
+
+    return None, last_err
 
 # =====================================================================
-# 4. 구글 드라이브 로고 로드 + 투명화
+# 3. 구글 드라이브 로고 + 번역 + RSS 수집
 # =====================================================================
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_gdrive_logos(folder_url: str) -> dict:
@@ -263,27 +248,19 @@ def load_gdrive_logos(folder_url: str) -> dict:
     try:
         res = requests.get(embed_url, headers=HEADERS, timeout=10)
         if res.status_code == 200:
-            entries = re.findall(
-                r'id="entry-([a-zA-Z0-9_-]+)".*?<div class="flip-entry-title">([^<]+)</div>',
-                res.text,
-                re.S
-            )
+            entries = re.findall(r'id="entry-([a-zA-Z0-9_-]+)".*?<div class="flip-entry-title">([^<]+)</div>', res.text, re.S)
             for file_id, raw_name in entries:
                 filename = html.unescape(raw_name).strip()
                 base_name, ext = os.path.splitext(filename)
                 if ext.lower() in [".png", ".jpg", ".jpeg", ".webp"]:
-                    key = base_name.replace(" ", "").lower()
-                    logos[key] = file_id
+                    logos[base_name.replace(" ", "").lower()] = file_id
     except Exception:
         pass
     return logos
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def get_transparent_logo_bytes(file_id: str):
-    urls = [
-        f"https://drive.google.com/uc?export=download&id={file_id}",
-        f"https://lh3.googleusercontent.com/d/{file_id}=s256"
-    ]
+    urls = [f"https://drive.google.com/uc?export=download&id={file_id}", f"https://lh3.googleusercontent.com/d/{file_id}=s256"]
     img = None
     for url in urls:
         try:
@@ -293,14 +270,11 @@ def get_transparent_logo_bytes(file_id: str):
                 break
         except Exception:
             continue
-
     if img is None:
         return None
-
     img.thumbnail((160, 160), Image.Resampling.LANCZOS)
     w, h = img.size
     pixels = img.load()
-
     corners = [pixels[0, 0], pixels[w - 1, 0], pixels[0, h - 1], pixels[w - 1, h - 1]]
     if sum(1 for c in corners if c[3] < 20) >= 3:
         bbox = img.getbbox()
@@ -310,35 +284,25 @@ def get_transparent_logo_bytes(file_id: str):
         img.save(out, format="PNG")
         return out.getvalue()
 
-    def is_light_neutral_bg(r, g, b, a):
-        if a < 20:
-            return True
-        return (max(r, g, b) - min(r, g, b)) <= 22 and min(r, g, b) >= 175
+    def is_bg(r, g, b, a):
+        return a < 20 or ((max(r, g, b) - min(r, g, b)) <= 22 and min(r, g, b) >= 175)
 
-    visited = set()
-    queue = deque()
+    visited, queue = set(), deque()
     for x in range(w):
         for y in (0, h - 1):
-            if is_light_neutral_bg(*pixels[x, y]):
-                queue.append((x, y))
-                visited.add((x, y))
+            if is_bg(*pixels[x, y]):
+                queue.append((x, y)); visited.add((x, y))
     for y in range(h):
         for x in (0, w - 1):
-            if (x, y) not in visited and is_light_neutral_bg(*pixels[x, y]):
-                queue.append((x, y))
-                visited.add((x, y))
-
-    dirs_8 = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]
+            if (x, y) not in visited and is_bg(*pixels[x, y]):
+                queue.append((x, y)); visited.add((x, y))
     while queue:
         cx, cy = queue.popleft()
         pixels[cx, cy] = (0, 0, 0, 0)
-        for dx, dy in dirs_8:
+        for dx, dy in [(-1,-1),(0,-1),(1,-1),(-1,0),(1,0),(-1,1),(0,1),(1,1)]:
             nx, ny = cx + dx, cy + dy
-            if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in visited:
-                if is_light_neutral_bg(*pixels[nx, ny]):
-                    visited.add((nx, ny))
-                    queue.append((nx, ny))
-
+            if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in visited and is_bg(*pixels[nx, ny]):
+                visited.add((nx, ny)); queue.append((nx, ny))
     bbox = img.getbbox()
     if bbox:
         img = img.crop(bbox)
@@ -356,56 +320,69 @@ def find_gdrive_file_id(kr_name: str, gdrive_logos: dict):
     return None
 
 def detect_clubs(title_en: str, title_ko: str, gdrive_logos: dict):
-    t_en = title_en.lower()
-    t_ko_norm = title_ko.replace(" ", "").lower()
+    t_en, t_ko_norm = title_en.lower(), title_ko.replace(" ", "").lower()
     found = {}
     for eng_key, kr_name in CLUB_NAMES.items():
         if eng_key in t_en and kr_name not in found:
             found[kr_name] = find_gdrive_file_id(kr_name, gdrive_logos)
     for g_key, f_id in gdrive_logos.items():
-        if len(g_key) >= 2 and g_key in t_ko_norm:
-            if not any(g_key in k.replace(" ", "").lower() for k in found):
-                found[g_key] = f_id
+        if len(g_key) >= 2 and g_key in t_ko_norm and not any(g_key in k.replace(" ", "").lower() for k in found):
+            found[g_key] = f_id
     return list(found.items())
 
-# =====================================================================
-# 5. 한글 번역 & RSS 수집
-# =====================================================================
 def translate_one(text: str) -> str:
     try:
-        res = requests.get(
-            "https://translate.googleapis.com/translate_a/single",
-            params={"client": "gtx", "sl": "auto", "tl": "ko", "dt": "t", "q": text},
-            headers=HEADERS,
-            timeout=5
-        )
+        res = requests.get("https://translate.googleapis.com/translate_a/single", params={"client": "gtx", "sl": "auto", "tl": "ko", "dt": "t", "q": text}, headers=HEADERS, timeout=5)
         if res.status_code == 200:
-            data = res.json()
-            translated = "".join(part[0] for part in data[0] if part[0])
-            if translated and translated.strip():
-                return translated.strip()
+            translated = "".join(part[0] for part in res.json()[0] if part[0]).strip()
+            if translated:
+                return translated
     except Exception:
         pass
     try:
-        translated = GoogleTranslator(source="auto", target="ko").translate(text)
-        if translated and translated.strip():
-            return translated.strip()
+        return GoogleTranslator(source="auto", target="ko").translate(text) or text
     except Exception:
-        pass
-    return text
+        return text
 
 def translate_batch_parallel(texts: list) -> dict:
     if "ko_cache" not in st.session_state:
         st.session_state["ko_cache"] = {}
     cache = st.session_state["ko_cache"]
-    to_translate = [t for t in texts if t not in cache]
-    if to_translate:
-        with ThreadPoolExecutor(max_workers=8) as executor:
-            results = list(executor.map(translate_one, to_translate))
-        for orig, ko in zip(to_translate, results):
-            if ko != orig:
-                cache[orig] = ko
+    to_tr = [t for t in texts if t not in cache]
+    if to_tr:
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            for orig, ko in zip(to_tr, ex.map(translate_one, to_tr)):
+                if ko != orig:
+                    cache[orig] = ko
     return {t: cache.get(t, t) for t in texts}
+
+def is_strict_player_transfer(title: str, strict_mode: bool = True) -> bool:
+    t = title.lower()
+    if any(ex in t for ex in EXCLUDE_KEYWORDS):
+        return False
+    has_phrase = any(p in t for p in STRICT_TRANSFER_PHRASES)
+    return has_phrase if strict_mode else (has_phrase or any(k in t for k in ("sign", "deal", "bid", "loan", "target")))
+
+def extract_fee(title: str) -> str:
+    m = re.search(r"([€£$]\s?\d+(?:\.\d+)?\s?(?:m|million|k|bn)?)", title, re.I)
+    if m:
+        return m.group(1).strip()
+    t = title.lower()
+    if "free transfer" in t or "free agent" in t:
+        return "FA (무료)"
+    return "임대 (Loan)" if "loan" in t else "금액 미공개"
+
+def detect_stage(title: str) -> str:
+    t = title.lower()
+    if any(k in t for k in ("here we go", "official", "confirmed", "done deal", "completed")):
+        return "확정 / 오피셜"
+    if any(k in t for k in ("medical", "agree deal", "personal terms", "close to signing", "set to sign")):
+        return "협상 임박"
+    if any(k in t for k in ("new deal", "new contract", "contract extension", "extend")):
+        return "재계약 논의"
+    if any(k in t for k in ("bid", "offer", "in talks", "asking price", "release clause")):
+        return "오퍼 / 협상"
+    return "관심 / 링크"
 
 def detect_journalist(title: str):
     t = title.lower()
@@ -417,21 +394,15 @@ def detect_journalist(title: str):
 def parse_date(date_str: str):
     try:
         dt = parsedate_to_datetime(date_str)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(KST)
+        return (dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt).astimezone(KST)
     except Exception:
         return datetime(1970, 1, 1, tzinfo=KST)
 
 def format_relative_time(dt: datetime) -> str:
-    now = datetime.now(KST)
-    secs = int((now - dt).total_seconds())
-    if secs < 0:
-        return "방금 전"
-    if secs < 3600:
-        return f"{max(1, secs // 60)}분 전"
-    if secs < 86400:
-        return f"{secs // 3600}시간 전"
+    secs = int((datetime.now(KST) - dt).total_seconds())
+    if secs < 0: return "방금 전"
+    if secs < 3600: return f"{max(1, secs // 60)}분 전"
+    if secs < 86400: return f"{secs // 3600}시간 전"
     return f"{secs // 86400}일 전"
 
 def fetch_single_feed(source_name: str, meta: dict, strict_mode: bool):
@@ -443,23 +414,15 @@ def fetch_single_feed(source_name: str, meta: dict, strict_mode: bool):
         for entry in feed.entries:
             title = entry.get("title", "").strip()
             if is_strict_player_transfer(title, strict_mode):
-                pub_str = entry.get("published", entry.get("updated", ""))
-                dt = parse_date(pub_str)
+                dt = parse_date(entry.get("published", entry.get("updated", "")))
                 journo = detect_journalist(title)
-                final_tier = journo["tier"] if journo else meta["tier"]
                 items.append({
-                    "source": source_name,
-                    "source_tier": meta["tier"],
-                    "source_note": meta["note"],
-                    "journalist": journo,
-                    "tier": final_tier,
-                    "fee": extract_fee(title),
-                    "stage": detect_stage(title),
-                    "title_en": title,
+                    "source": source_name, "source_note": meta["note"], "journalist": journo,
+                    "tier": journo["tier"] if journo else meta["tier"],
+                    "fee": extract_fee(title), "stage": detect_stage(title),
+                    "title_en": title, "summary_rss": entry.get("summary", ""),
                     "published_kst": dt.strftime("%Y-%m-%d %H:%M KST"),
-                    "rel_time": format_relative_time(dt),
-                    "dt": dt,
-                    "link": entry.get("link", ""),
+                    "rel_time": format_relative_time(dt), "dt": dt, "link": entry.get("link", ""),
                 })
     except Exception:
         pass
@@ -468,306 +431,240 @@ def fetch_single_feed(source_name: str, meta: dict, strict_mode: bool):
 @st.cache_data(ttl=300, show_spinner=False)
 def fetch_all_rumors(selected_sources, strict_mode: bool):
     all_results = []
-    with ThreadPoolExecutor(max_workers=15) as executor:
-        futures = [executor.submit(fetch_single_feed, src, FEEDS[src], strict_mode) for src in selected_sources]
-        for f in futures:
+    with ThreadPoolExecutor(max_workers=15) as ex:
+        for f in [ex.submit(fetch_single_feed, s, FEEDS[s], strict_mode) for s in selected_sources]:
             all_results.extend(f.result())
     all_results.sort(key=lambda x: x["dt"], reverse=True)
     return all_results
 
 # =====================================================================
-# 6. 카페용 다크모드 스카우팅 리포트 카드 (HTML + PNG 원클릭 다운로드)
+# 4. 카페용 다크모드 리포트 카드 (AI 원문 분석 결과 반영 + PNG 저장)
 # =====================================================================
-def render_visual_cafe_report(item: dict, logo_bytes, card_idx: int):
+def render_visual_cafe_report(item: dict, logo_bytes, card_idx: str, ai_data: dict = None):
     t_meta = TIER_META[item["tier"]]
-    clubs_str = " · ".join([c[0] for c in item["clubs"]]) if item["clubs"] else "유럽 이적시장"
-    journo_str = f"{item['journalist']['name']} ({item['journalist']['note']})" if item["journalist"] else "현지 언론사 취재진"
     accent = t_meta["color"]
+    journo_str = f"{item['journalist']['name']}" if item["journalist"] else "현지 취재진"
 
-    if logo_bytes:
-        b64 = base64.b64encode(logo_bytes).decode()
-        logo_html = f'<img src="data:image/png;base64,{b64}" style="width:58px;height:58px;object-fit:contain;" />'
+    # AI 원문 분석 결과가 있으면 선수명·원소속팀·영입구단·핵심요약 자동 채움
+    if ai_data:
+        player_name = ai_data.get("player_name", "선수명 확인 필요")
+        age_pos = ai_data.get("age_pos", "포지션 정보")
+        from_club = ai_data.get("from_club", "원소속팀")
+        to_club = ai_data.get("to_club", "영입 추진 구단")
+        fee_val = ai_data.get("fee", item["fee"])
+        stage_val = ai_data.get("stage", item["stage"])
+        headline = ai_data.get("headline_ko", item["title_ko"])
+        points_html = "".join([f"<li>{html.escape(p)}</li>" for p in ai_data.get("summary_points", [])])
+        comment = ai_data.get("scout_comment", t_meta["comment"])
+        route_badge = f"🏟️ {html.escape(from_club)} ➔ {html.escape(to_club)}"
+        ai_tag = f"✨ AI 원문 분석 ({ai_data.get('_used_model', 'Gemini')})"
     else:
-        logo_html = '<div style="font-size:36px;">⚽</div>'
+        player_name = item["title_ko"]
+        age_pos = f"{item['source']} 보도"
+        fee_val = item["fee"]
+        stage_val = item["stage"]
+        headline = item["title_en"]
+        points_html = f"<li>상단 [✨ AI 원문 분석] 버튼을 누르면 기사 본문을 읽어 선수명·이적료·핵심 팩트를 자동으로 채워줍니다.</li>"
+        comment = t_meta["comment"]
+        clubs_str = " · ".join([c[0] for c in item["clubs"]]) if item["clubs"] else "유럽 이적시장"
+        route_badge = f"🏟️ {html.escape(clubs_str)}"
+        ai_tag = "기본 리포트 모드"
+
+    logo_html = (
+        f'<img src="data:image/png;base64,{base64.b64encode(logo_bytes).decode()}" style="width:58px;height:58px;object-fit:contain;" />'
+        if logo_bytes else '<div style="font-size:36px;">⚽</div>'
+    )
 
     card_id = f"report-card-{card_idx}"
     report_html = f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-    <meta charset="utf-8">
+    <!DOCTYPE html><html><head><meta charset="utf-8">
     <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
     <style>
-      body {{ margin: 0; padding: 8px; background: transparent; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; color: #f8fafc; }}
-      .card-wrap {{
-        background: linear-gradient(145deg, #0b1120 0%, #111c33 100%);
-        border: 1px solid #1e293b;
-        border-radius: 18px;
-        padding: 22px;
-        max-width: 780px;
-        box-shadow: 0 12px 30px rgba(0,0,0,0.45);
-      }}
-      .top-bar {{ display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }}
-      .pill-blue {{ background: linear-gradient(90deg, #2563eb, #3b82f6); color: #fff; font-weight: 800; font-size: 11px; padding: 5px 12px; border-radius: 999px; letter-spacing: 0.4px; }}
-      .pill-dark {{ background: #1e293b; color: #cbd5e1; font-weight: 600; font-size: 11px; padding: 5px 12px; border-radius: 999px; border: 1px solid #334155; }}
-      .hero {{
-        display: flex; justify-content: space-between; align-items: center; gap: 16px;
-        background: rgba(15, 23, 42, 0.75); border: 1px solid #1e293b; border-radius: 14px; padding: 18px; margin-bottom: 16px;
-      }}
-      .hero-left {{ display: flex; align-items: center; gap: 16px; flex: 1; }}
-      .logo-box {{
-        width: 74px; height: 74px; border-radius: 14px; background: #0f172a;
-        border: 1px solid #334155; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-      }}
-      .eyebrow {{ color: #38bdf8; font-size: 11px; font-weight: 800; letter-spacing: 1px; margin-bottom: 6px; }}
-      .main-title {{ font-size: 19px; font-weight: 800; line-height: 1.38; color: #ffffff; margin: 0 0 8px 0; }}
-      .sub-pills {{ display: flex; flex-wrap: wrap; gap: 6px; }}
-      .sub-pill {{ background: #1e293b; color: #94a3b8; font-size: 11px; padding: 3px 9px; border-radius: 6px; }}
-      .gauge {{
-        width: 84px; height: 84px; border-radius: 50%; flex-shrink: 0;
-        border: 4px solid {accent}; background: rgba(15, 23, 42, 0.9);
-        display: flex; flex-direction: column; align-items: center; justify-content: center;
-        box-shadow: 0 0 18px {accent}44;
-      }}
-      .gauge-score {{ font-size: 20px; font-weight: 900; color: {accent}; }}
-      .gauge-label {{ font-size: 10px; color: #94a3b8; margin-top: 2px; }}
-      .grid-4 {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }}
-      .stat-box {{
-        background: rgba(15, 23, 42, 0.75); border: 1px solid #1e293b; border-radius: 12px;
-        padding: 12px 10px; text-align: center;
-      }}
-      .stat-label {{ font-size: 11px; color: #94a3b8; margin-bottom: 6px; }}
-      .stat-val {{ font-size: 15px; font-weight: 800; color: #f8fafc; }}
-      .stat-sub {{ font-size: 10px; color: #64748b; margin-top: 4px; }}
-      .intel-grid {{ display: grid; grid-template-columns: 1.3fr 1fr; gap: 12px; }}
-      .panel {{
-        background: rgba(15, 23, 42, 0.75); border: 1px solid #1e293b; border-radius: 12px; padding: 14px;
-      }}
-      .panel-title {{ font-size: 12px; font-weight: 800; color: #38bdf8; margin-bottom: 8px; }}
-      .panel-text {{ font-size: 12.5px; color: #cbd5e1; line-height: 1.55; }}
-      .quote {{ font-size: 11.5px; color: #94a3b8; background: #0b1120; padding: 8px 10px; border-radius: 8px; border-left: 3px solid #38bdf8; margin-top: 8px; }}
-      .dl-btn {{
-        margin-top: 10px; background: #2563eb; color: #fff; border: none; border-radius: 8px;
-        padding: 8px 16px; font-size: 13px; font-weight: 700; cursor: pointer;
-      }}
-      .dl-btn:hover {{ background: #1d4ed8; }}
-    </style>
-    </head>
-    <body>
-      <div id="{card_id}" class="card-wrap">
-        <div class="top-bar">
+      body {{ margin:0; padding:6px; background:transparent; font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; color:#f8fafc; }}
+      .card {{ background:linear-gradient(145deg,#0b1120 0%,#111c33 100%); border:1px solid #1e293b; border-radius:18px; padding:22px; max-width:780px; box-shadow:0 12px 28px rgba(0,0,0,0.45); }}
+      .top {{ display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:16px; }}
+      .pill-blue {{ background:linear-gradient(90deg,#2563eb,#3b82f6); color:#fff; font-weight:800; font-size:11px; padding:5px 12px; border-radius:999px; }}
+      .pill-dark {{ background:#1e293b; color:#cbd5e1; font-weight:600; font-size:11px; padding:5px 12px; border-radius:999px; border:1px solid #334155; }}
+      .hero {{ display:flex; justify-content:space-between; align-items:center; gap:16px; background:rgba(15,23,42,0.8); border:1px solid #1e293b; border-radius:14px; padding:18px; margin-bottom:14px; }}
+      .hero-l {{ display:flex; align-items:center; gap:16px; flex:1; }}
+      .logo-box {{ width:72px; height:72px; border-radius:14px; background:#0f172a; border:1px solid #334155; display:flex; align-items:center; justify-content:center; flex-shrink:0; }}
+      .eyebrow {{ color:#38bdf8; font-size:11px; font-weight:800; letter-spacing:0.8px; margin-bottom:4px; }}
+      .player {{ font-size:22px; font-weight:900; color:#fff; margin-bottom:6px; line-height:1.25; }}
+      .headline {{ font-size:13px; color:#cbd5e1; margin-bottom:8px; line-height:1.4; }}
+      .sub-pills {{ display:flex; flex-wrap:wrap; gap:6px; }}
+      .sub-pill {{ background:#1e293b; color:#94a3b8; font-size:11px; padding:3px 9px; border-radius:6px; }}
+      .gauge {{ width:82px; height:82px; border-radius:50%; flex-shrink:0; border:4px solid {accent}; background:rgba(15,23,42,0.9); display:flex; flex-direction:column; align-items:center; justify-content:center; box-shadow:0 0 18px {accent}44; }}
+      .g-score {{ font-size:20px; font-weight:900; color:{accent}; }}
+      .g-lbl {{ font-size:10px; color:#94a3b8; }}
+      .grid-4 {{ display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:14px; }}
+      .stat {{ background:rgba(15,23,42,0.8); border:1px solid #1e293b; border-radius:12px; padding:12px 10px; text-align:center; }}
+      .s-lbl {{ font-size:11px; color:#94a3b8; margin-bottom:5px; }}
+      .s-val {{ font-size:14.5px; font-weight:800; color:#f8fafc; }}
+      .intel {{ display:grid; grid-template-columns:1.35fr 1fr; gap:12px; }}
+      .panel {{ background:rgba(15,23,42,0.8); border:1px solid #1e293b; border-radius:12px; padding:14px; }}
+      .p-title {{ font-size:12px; font-weight:800; color:#38bdf8; margin-bottom:8px; }}
+      ul {{ margin:0; padding-left:18px; font-size:12.5px; color:#e2e8f0; line-height:1.6; }}
+      .p-txt {{ font-size:12.5px; color:#cbd5e1; line-height:1.55; }}
+      .dl-btn {{ margin-top:10px; background:#2563eb; color:#fff; border:none; border-radius:8px; padding:8px 16px; font-size:13px; font-weight:700; cursor:pointer; }}
+    </style></head><body>
+      <div id="{card_id}" class="card">
+        <div class="top">
           <div style="display:flex;gap:8px;align-items:center;">
-            <span class="pill-blue">TRANSFER RUMOR · {html.escape(item['stage'])}</span>
-            <span class="pill-dark">26/27 이적시장 리포트</span>
+            <span class="pill-blue">TRANSFER REPORT · {html.escape(stage_val)}</span>
+            <span class="pill-dark">{html.escape(ai_tag)}</span>
           </div>
-          <span class="pill-dark">🏟️ {html.escape(clubs_str)}</span>
+          <span class="pill-dark">{route_badge}</span>
         </div>
-
         <div class="hero">
-          <div class="hero-left">
+          <div class="hero-l">
             <div class="logo-box">{logo_html}</div>
             <div>
-              <div class="eyebrow">OFFICIAL TRANSFER RUMOR INTELLIGENCE</div>
-              <div class="main-title">{html.escape(item['title_ko'])}</div>
+              <div class="eyebrow">OFFICIAL TRANSFER SCOUTING REPORT</div>
+              <div class="player">{html.escape(player_name)}</div>
+              <div class="headline">{html.escape(headline)}</div>
               <div class="sub-pills">
+                <span class="sub-pill">👤 {html.escape(age_pos)}</span>
                 <span class="sub-pill">📰 {html.escape(item['source'])}</span>
                 <span class="sub-pill">🎙️ {html.escape(journo_str)}</span>
-                <span class="sub-pill">🕒 {html.escape(item['published_kst'])}</span>
               </div>
             </div>
           </div>
           <div class="gauge">
-            <div class="gauge-score">★{t_meta['score']}</div>
-            <div class="gauge-label">신뢰도 {t_meta['pct']}</div>
+            <div class="g-score">★{t_meta['score']}</div>
+            <div class="g-lbl">신뢰도 {t_meta['pct']}</div>
           </div>
         </div>
-
         <div class="grid-4">
-          <div class="stat-box">
-            <div class="stat-label">공신력 등급</div>
-            <div class="stat-val" style="color:{accent};">TIER {item['tier']}</div>
-            <div class="stat-sub">{html.escape(t_meta['short'])}</div>
-          </div>
-          <div class="stat-box">
-            <div class="stat-label">언급 이적료 / 조건</div>
-            <div class="stat-val" style="color:#38bdf8;">{html.escape(item['fee'])}</div>
-            <div class="stat-sub">기사 제목 기준 추출</div>
-          </div>
-          <div class="stat-box">
-            <div class="stat-label">이적 진행 단계</div>
-            <div class="stat-val" style="color:#34d399;">{html.escape(item['stage'])}</div>
-            <div class="stat-sub">실시간 키워드 판별</div>
-          </div>
-          <div class="stat-box">
-            <div class="stat-label">보도 경과</div>
-            <div class="stat-val">{html.escape(item['rel_time'])}</div>
-            <div class="stat-sub">한국 시간(KST) 기준</div>
-          </div>
+          <div class="stat"><div class="s-lbl">공신력 등급</div><div class="s-val" style="color:{accent};">TIER {item['tier']}</div></div>
+          <div class="stat"><div class="s-lbl">이적료 / 조건</div><div class="s-val" style="color:#38bdf8;">{html.escape(fee_val)}</div></div>
+          <div class="stat"><div class="s-lbl">진행 단계</div><div class="s-val" style="color:#34d399;">{html.escape(stage_val)}</div></div>
+          <div class="stat"><div class="s-lbl">보도 시각</div><div class="s-val">{html.escape(item['rel_time'])}</div></div>
         </div>
-
-        <div class="intel-grid">
-          <div class="panel">
-            <div class="panel-title">📰 현지 원문 헤드라인</div>
-            <div class="quote">"{html.escape(item['title_en'])}"</div>
-          </div>
-          <div class="panel">
-            <div class="panel-title" style="color:{accent};">🛡️ 공신력 및 체크포인트</div>
-            <div class="panel-text">{html.escape(t_meta['comment'])}</div>
-          </div>
+        <div class="intel">
+          <div class="panel"><div class="p-title">📌 원문 기반 핵심 요약</div><ul>{points_html}</ul></div>
+          <div class="panel"><div class="p-title" style="color:{accent};">🛡️ 스카우팅 체크포인트</div><div class="p-txt">{html.escape(comment)}</div></div>
         </div>
       </div>
-
       <button class="dl-btn" onclick="downloadCard()">📸 카페용 리포트 이미지(PNG) 저장</button>
       <script>
         function downloadCard() {{
-          const el = document.getElementById('{card_id}');
-          html2canvas(el, {{ backgroundColor: '#0b1120', scale: 2 }}).then(canvas => {{
-            const link = document.createElement('a');
-            link.download = 'transfer_report_{card_idx}.png';
-            link.href = canvas.toDataURL('image/png');
-            link.click();
+          html2canvas(document.getElementById('{card_id}'), {{ backgroundColor:'#0b1120', scale:2 }}).then(canvas => {{
+            const a = document.createElement('a'); a.download = 'transfer_report_{card_idx}.png'; a.href = canvas.toDataURL('image/png'); a.click();
           }});
         }}
       </script>
-    </body>
-    </html>
+    </body></html>
     """
-    components.html(report_html, height=470, scrolling=False)
+    components.html(report_html, height=520, scrolling=False)
 
 # =====================================================================
-# 7. 사이드바 & 메인 화면
+# 5. 사이드바 & 메인 화면
 # =====================================================================
+if "ai_reports" not in st.session_state:
+    st.session_state["ai_reports"] = {}
+
 with st.sidebar:
-    st.header("⚙️ 대시보드 설정")
+    st.header("🤖 AI 원문 분석 설정")
+    gemini_key = st.text_input("🔑 Gemini API 키 (무료)", type="password", help="Google AI Studio에서 무료 발급. 버튼을 누른 기사 1건만 분석합니다.")
+    ai_model = st.selectbox("⚡ 기본 AI 모델 (한도 초과 시 자동 전환)", ["gemini-2.5-flash-lite", "gemini-2.5-flash"], index=0)
 
+    st.divider()
+    st.header("⚙️ 대시보드 필터")
     strict_mode = st.toggle("🎯 엄격한 선수 이적 필터 (잡기사 차단)", value=True)
     gdrive_url = st.text_input("📁 구글 드라이브 로고 폴더 URL", value=DEFAULT_GDRIVE_FOLDER)
     gdrive_logos = load_gdrive_logos(gdrive_url)
-    if gdrive_logos:
-        st.success(f"드라이브 로고 {len(gdrive_logos)}개 연동")
-    else:
-        st.warning("드라이브 로고 미감지 (폴더 공유 설정 확인)")
+    st.caption(f"드라이브 로고 {len(gdrive_logos)}개 연동됨" if gdrive_logos else "드라이브 로고 미감지")
 
-    selected_sources = st.multiselect(
-        "📰 언론사 선택 (25곳 · 중소리그 포함)",
-        options=list(FEEDS.keys()),
-        default=list(FEEDS.keys())
-    )
-
-    auto_translate = st.toggle("한글 자동 번역 켜기", value=True)
+    selected_sources = st.multiselect("📰 언론사 선택 (25곳)", options=list(FEEDS.keys()), default=list(FEEDS.keys()))
+    auto_translate = st.toggle("한글 자동 번역 켜기 (무료)", value=True)
     search_query = st.text_input("🔍 선수 / 구단 / 기자 검색", placeholder="예: Ornstein, 아스널, 스포르팅")
     max_items = st.slider("표시할 최대 기사 수", 10, 100, 30, step=10)
 
     if st.button("🔄 새로고침 (캐시 초기화)", type="primary", use_container_width=True):
-        fetch_all_rumors.clear()
-        load_gdrive_logos.clear()
-        get_transparent_logo_bytes.clear()
+        fetch_all_rumors.clear(); load_gdrive_logos.clear(); get_transparent_logo_bytes.clear()
         st.session_state["ko_cache"] = {}
         st.rerun()
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V5")
-st.caption("엄격한 선수 이적 필터 · 유럽 25개 언론사 & 45명+ 기자 · 카페용 다크모드 리포트 카드(PNG 저장)")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V5.1")
+st.caption("무료 수집·번역(한도 0 소모) · 선택한 기사만 원문 본문 AI 심층 분석(Flash-Lite 기본) · 카페용 PNG 리포트")
 
 with st.spinner("25개 해외 언론사에서 선수 이적 루머만 선별하는 중..."):
     raw_rumors = fetch_all_rumors(selected_sources, strict_mode)
 
 target_rumors = raw_rumors[:max_items]
-
-if auto_translate and target_rumors:
-    with st.spinner("기사 제목을 한글로 번역하는 중..."):
-        ko_map = translate_batch_parallel([r["title_en"] for r in target_rumors])
-else:
-    ko_map = {r["title_en"]: r["title_en"] for r in target_rumors}
+ko_map = translate_batch_parallel([r["title_en"] for r in target_rumors]) if (auto_translate and target_rumors) else {r["title_en"]: r["title_en"] for r in target_rumors}
 
 processed = []
 for item in target_rumors:
     title_ko = ko_map.get(item["title_en"], item["title_en"])
     clubs = detect_clubs(item["title_en"], title_ko, gdrive_logos)
-    club_names = " ".join([c[0] for c in clubs])
-    journo_name = item["journalist"]["name"] if item["journalist"] else ""
-
     if search_query:
         q = search_query.lower()
-        target_text = f"{item['title_en']} {title_ko} {club_names} {journo_name} {item['source']}".lower()
-        if q not in target_text:
+        txt = f"{item['title_en']} {title_ko} {' '.join(c[0] for c in clubs)} {item['journalist']['name'] if item['journalist'] else ''} {item['source']}".lower()
+        if q not in txt:
             continue
+    c = item.copy(); c["title_ko"] = title_ko; c["clubs"] = clubs
+    processed.append(c)
 
-    item_copy = item.copy()
-    item_copy["title_ko"] = title_ko
-    item_copy["clubs"] = clubs
-    processed.append(item_copy)
-
-t1_cnt = sum(1 for x in processed if x["tier"] == 1)
-t2_cnt = sum(1 for x in processed if x["tier"] == 2)
-t3_cnt = sum(1 for x in processed if x["tier"] == 3)
-
+t1, t2, t3 = sum(x["tier"]==1 for x in processed), sum(x["tier"]==2 for x in processed), sum(x["tier"]==3 for x in processed)
 k1, k2, k3, k4 = st.columns(4)
 k1.markdown(f'<div class="kpi-card"><div class="kpi-label">선별된 선수 이적 루머</div><div class="kpi-value">{len(processed)}건</div></div>', unsafe_allow_html=True)
-k2.markdown(f'<div class="kpi-card"><div class="kpi-label">🟢 Tier 1 (최상위)</div><div class="kpi-value" style="color:#10b981;">{t1_cnt}건</div></div>', unsafe_allow_html=True)
-k3.markdown(f'<div class="kpi-card"><div class="kpi-label">🟡 Tier 2 (신뢰도 높음)</div><div class="kpi-value" style="color:#f59e0b;">{t2_cnt}건</div></div>', unsafe_allow_html=True)
-k4.markdown(f'<div class="kpi-card"><div class="kpi-label">🔴 Tier 3 (루머 주의)</div><div class="kpi-value" style="color:#ef4444;">{t3_cnt}건</div></div>', unsafe_allow_html=True)
-
+k2.markdown(f'<div class="kpi-card"><div class="kpi-label">🟢 Tier 1 (최상위)</div><div class="kpi-value" style="color:#10b981;">{t1}건</div></div>', unsafe_allow_html=True)
+k3.markdown(f'<div class="kpi-card"><div class="kpi-label">🟡 Tier 2 (신뢰도 높음)</div><div class="kpi-value" style="color:#f59e0b;">{t2}건</div></div>', unsafe_allow_html=True)
+k4.markdown(f'<div class="kpi-card"><div class="kpi-label">🔴 Tier 3 (루머 주의)</div><div class="kpi-value" style="color:#ef4444;">{t3}건</div></div>', unsafe_allow_html=True)
 st.write("")
 
-tab_all, tab_t1, tab_t2, tab_t3 = st.tabs([
-    f"📋 전체 ({len(processed)})",
-    f"🟢 Tier 1 핵심 ({t1_cnt})",
-    f"🟡 Tier 2 유력 ({t2_cnt})",
-    f"🔴 Tier 3 루머 ({t3_cnt})"
-])
+tab_all, tab_t1, tab_t2, tab_t3 = st.tabs([f"📋 전체 ({len(processed)})", f"🟢 Tier 1 ({t1})", f"🟡 Tier 2 ({t2})", f"🔴 Tier 3 ({t3})"])
 
 def render_rumor_cards(items: list, prefix: str):
     if not items:
         st.info("해당 조건에 맞는 선수 이적 루머가 없습니다.")
         return
-
     for idx, item in enumerate(items):
         with st.container(border=True):
             col_logo, col_content = st.columns([1, 11], vertical_alignment="center")
-
             logo_bytes = None
             with col_logo:
                 for _, f_id in item["clubs"]:
                     if f_id:
                         logo_bytes = get_transparent_logo_bytes(f_id)
                         if logo_bytes:
-                            st.image(logo_bytes, width=56)
-                            break
+                            st.image(logo_bytes, width=56); break
                 if not logo_bytes:
                     st.markdown("<div style='font-size:2.2rem; text-align:center;'>⚽</div>", unsafe_allow_html=True)
 
             with col_content:
                 t_meta = TIER_META[item["tier"]]
                 club_html = "".join([f'<span class="badge-club">#{html.escape(c[0])}</span>' for c in item["clubs"]])
-                journo_html = (
-                    f'<span class="badge-journo">🎙️ {html.escape(item["journalist"]["name"])}</span>'
-                    if item["journalist"] else ""
-                )
-                stage_html = f'<span class="badge-stage">{html.escape(item["stage"])}</span>'
-
+                journo_html = f'<span class="badge-journo">🎙️ {html.escape(item["journalist"]["name"])}</span>' if item["journalist"] else ""
                 card_html = (
                     f'<div class="tier-bar-{item["tier"]}">'
-                    f'<div class="rumor-header">'
-                    f'<span class="badge {t_meta["css"]}">{t_meta["badge"]}</span>'
-                    f'{stage_html}'
-                    f'<span class="badge-src">{html.escape(item["source"])}</span>'
-                    f'{club_html}{journo_html}'
-                    f'</div>'
+                    f'<div class="rumor-header"><span class="badge {t_meta["css"]}">{t_meta["badge"]}</span>'
+                    f'<span class="badge-stage">{html.escape(item["stage"])}</span>'
+                    f'<span class="badge-src">{html.escape(item["source"])}</span>{club_html}{journo_html}</div>'
                     f'<div class="rumor-title">{html.escape(item["title_ko"])}</div>'
                     f'<div class="rumor-meta">🌐 {html.escape(item["title_en"])} &nbsp;|&nbsp; 💰 {html.escape(item["fee"])} &nbsp;|&nbsp; 🕒 {item["rel_time"]} &nbsp;|&nbsp; '
-                    f'<a href="{item["link"]}" target="_blank">원문 보기 ↗</a></div>'
-                    f'</div>'
+                    f'<a href="{item["link"]}" target="_blank">원문 보기 ↗</a></div></div>'
                 )
                 st.markdown(card_html, unsafe_allow_html=True)
 
-                with st.expander("🎨 카페용 리포트 카드 보기 (이미지 PNG 저장)"):
-                    render_visual_cafe_report(item, logo_bytes, f"{prefix}_{idx}")
+                with st.expander("🎨 카페용 리포트 카드 (원문 AI 분석 & PNG 저장)"):
+                    report_key = item["link"]
+                    if st.button("✨ 기사 원문 읽고 AI 리포트 생성 (Flash-Lite)", key=f"ai_btn_{prefix}_{idx}", type="primary"):
+                        if not gemini_key:
+                            st.warning("왼쪽 사이드바 맨 위에 Gemini API 키를 입력해 주세요.")
+                        else:
+                            with st.spinner("실제 기사 본문을 읽어 선수명·이적료·핵심 내용을 분석 중..."):
+                                body = fetch_article_body(item["link"], item["summary_rss"])
+                                ai_res, err = analyze_article_with_gemini(gemini_key, ai_model, item, body)
+                                if ai_res:
+                                    st.session_state["ai_reports"][report_key] = ai_res
+                                else:
+                                    st.error(f"AI 분석 실패 ({err}) — 기본 리포트로 표시합니다.")
 
-with tab_all:
-    render_rumor_cards(processed, "all")
-with tab_t1:
-    render_rumor_cards([x for x in processed if x["tier"] == 1], "t1")
-with tab_t2:
-    render_rumor_cards([x for x in processed if x["tier"] == 2], "t2")
-with tab_t3:
-    render_rumor_cards([x for x in processed if x["tier"] == 3], "t3")
+                    render_visual_cafe_report(item, logo_bytes, f"{prefix}_{idx}", st.session_state["ai_reports"].get(report_key))
+
+with tab_all: render_rumor_cards(processed, "all")
+with tab_t1: render_rumor_cards([x for x in processed if x["tier"] == 1], "t1")
+with tab_t2: render_rumor_cards([x for x in processed if x["tier"] == 2], "t2")
+with tab_t3: render_rumor_cards([x for x in processed if x["tier"] == 3], "t3")
