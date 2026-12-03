@@ -391,7 +391,6 @@ def resolve_real_url(url: str) -> str:
     if not url: return url
     if "news.google.com" not in url:
         return url
-    # 1) 기사 토큰 추출
     parsed = urlparse(url)
     parts = [p for p in parsed.path.split("/") if p]
     article_id = ""
@@ -404,7 +403,7 @@ def resolve_real_url(url: str) -> str:
     if not article_id:
         return url
 
-    # 2) 구형 Google News Base64 Protobuf 해독 시도
+    # 1) 구형 Google News Base64 Protobuf 해독 시도
     try:
         padded = article_id + "=" * (-len(article_id) % 4)
         raw_bytes = base64.urlsafe_b64decode(padded)
@@ -416,7 +415,7 @@ def resolve_real_url(url: str) -> str:
     except Exception:
         pass
 
-    # 3) 신형 Google News batchexecute (Fbv4je) 해독 시도
+    # 2) 신형 Google News batchexecute (Fbv4je) 해독 시도
     try:
         sess = requests.Session()
         page_url = f"https://news.google.com/articles/{article_id}"
@@ -460,7 +459,7 @@ def resolve_real_url(url: str) -> str:
     except Exception:
         pass
 
-    # 4) 최종 리다이렉트 추적 폴백
+    # 3) 최종 리다이렉트 추적 폴백
     try:
         r3 = requests.get(url, headers=HEADERS, timeout=6, allow_redirects=True)
         if r3.url and "news.google.com" not in r3.url:
@@ -590,7 +589,6 @@ JSON 키(모든 값은 빈 문자열이나 문자열로 채우세요):
     return None, err or "AI 응답 형식 오류 (다시 시도해 주세요)"
 
 def analyze_multi_articles(api_key: str, mode: str, main_item: dict, related_items: list, manual_text: str = ""):
-    # 공신력(Tier) 높은 순으로 최대 5개 매체 통합
     bundle = [main_item] + sorted(related_items, key=lambda x: (x["tier"], x["hours_ago"]))[:4]
 
     def _fetch_one_info(art):
@@ -824,8 +822,7 @@ def fetch_one(src: str, meta: dict, strict: bool):
             })
     except Exception: pass
     return items
-
-@st.cache_data(ttl=300, show_spinner=False)
+    @st.cache_data(ttl=300, show_spinner=False)
 def fetch_all(sources, strict: bool):
     res = []
     with ThreadPoolExecutor(max_workers=20) as ex:
@@ -967,7 +964,7 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
     else:
         p_name, age_pos = item["title_ko"], f"{item['source']} 보도"
         fee_v, stg_v, head, cmt = item["fee"], item["stage"], item["title_en"], tm["comment"]
-        pts_html = "<li>[✨ 원문 AI 분석] 버튼을 누르면 원문 본문을 해독·추출해 핵심 팩트를 자동으로 채웁니다.</li>"
+        pts_html = "<li>[✨ 단일 원문 AI 요약] 버튼을 누르면 원문 본문을 해독·추출해 핵심 팩트를 자동으로 채웁니다.</li>"
         route_html = f"🏟️ {s_esc(' · '.join(c[0] for c in item.get('clubs', [])) or '유럽 이적시장')}"
         main_logo, ai_tag = logo_bytes, "기본 리포트 모드"
 
@@ -1446,7 +1443,7 @@ def render_list(items: list, prefix: str):
                                     if is_valid_webhook(gsheet_url):
                                         ai_res["_sheet_saved"] = gsheet_save_ai_report(gsheet_url, item, ai_res)
                                     st.session_state["ai_reports"][rk] = ai_res
-                                    st.rerun()
+                                    ai_data = ai_res
                                 else:
                                     st.error(f"AI 분석 실패 ({err})")
                 if related_list:
@@ -1454,13 +1451,13 @@ def render_list(items: list, prefix: str):
                         if st.button(f"🔥 동시 보도 {len(related_list)+1}개 매체 통합 AI 교차검증", key=f"ai_multi_{prefix}_{idx}", use_container_width=True):
                             if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
                             else:
-                                with st.spinner(f"동시 보도 매체 최대 5곳 원문 병렬 수집 및 교차검증 분석 중..."):
+                                with st.spinner("동시 보도 매체 최대 5곳 원문 병렬 수집 및 교차검증 분석 중..."):
                                     ai_res, err = analyze_multi_articles(gemini_key, ai_mode, item, related_list, manual_txt)
                                     if ai_res:
                                         if is_valid_webhook(gsheet_url):
                                             ai_res["_sheet_saved"] = gsheet_save_ai_report(gsheet_url, item, ai_res)
                                         st.session_state["ai_reports"][rk] = ai_res
-                                        st.rerun()
+                                        ai_data = ai_res
                                     else:
                                         st.error(f"통합 AI 분석 실패 ({err})")
 
@@ -1475,7 +1472,7 @@ def render_list(items: list, prefix: str):
                                 ok = gsheet_save_ai_report(gsheet_url, item, ai_data)
                                 if ok:
                                     ai_data["_sheet_saved"] = True
-                                    st.success("저장 완료!"); st.rerun()
+                                    st.success("저장 완료!")
                                 else:
                                     st.warning("구글 시트 Apps Script에 save_ai_report 액션이 필요합니다.")
 
