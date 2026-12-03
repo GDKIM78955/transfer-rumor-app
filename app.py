@@ -1,29 +1,29 @@
 import re
 import os
+import io
 import html
-import streamlit as st
-import requests
-import feedparser
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone, timedelta
+
+import streamlit as st
+import requests
+import feedparser
+from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V3", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V3.1", page_icon="⚽", layout="wide")
 
-# 사용자가 공유한 구글 드라이브 구단 로고 폴더 주소
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 
 # =====================================================================
-# 1. 확장된 유럽 주요 축구 언론사 RSS (18곳) + 언론사별 기본 공신력(Tier)
+# 1. 유럽 주요 축구 언론사 RSS (18곳) + 공신력(Tier)
 # =====================================================================
 FEEDS = {
-    # Tier 1: 최상위 공신력
     "BBC Sport (영국)": {"url": "https://feeds.bbci.co.uk/sport/football/rss.xml", "tier": 1, "note": "영국 공영방송, 최상위 공신력"},
     "The Athletic (글로벌)": {"url": "https://www.nytimes.com/athletic/rss/football/", "tier": 1, "note": "온스테인 등 1티어 기자진 포진"},
     "The Guardian (영국)": {"url": "https://www.theguardian.com/football/rss", "tier": 1, "note": "영국 정론지, 팩트 체크 우수"},
-
-    # Tier 2: 높은 신뢰도 / 리그·구단 전문지
     "Sky Sports (영국)": {"url": "https://www.skysports.com/rss/11095", "tier": 2, "note": "영국 대표 스포츠 방송, 속보·신뢰도 균형"},
     "ESPN Soccer (글로벌)": {"url": "https://www.espn.com/espn/rss/soccer/news", "tier": 2, "note": "글로벌 스포츠 매체, 전반적 신뢰도 양호"},
     "Evening Standard (런던)": {"url": "https://www.standard.co.uk/sport/football/rss", "tier": 2, "note": "아스널·첼시·토트넘 등 런던 구단 강점"},
@@ -34,8 +34,6 @@ FEEDS = {
     "GGFN (독일 분데스리가)": {"url": "https://www.getfootballnewsgermany.com/feed/", "tier": 2, "note": "독일 현지(키커·빌트·스카이독일) 종합"},
     "GFFN (프랑스 리그1)": {"url": "https://www.getfootballnewsfrance.com/feed/", "tier": 2, "note": "프랑스 현지(레퀴프·RMC) 종합"},
     "Get Football Benelux (네덜란드/벨기에)": {"url": "https://getfootballnewsbene.com/feed/", "tier": 2, "note": "에레디비시·주필러리그 유망주 이적 강점"},
-
-    # Tier 3: 속보 빠름 / 루머·찌라시 비중 높음 (교차 검증 필요)
     "Mirror Transfer (영국)": {"url": "https://www.mirror.co.uk/sport/football/transfer-news/?service=rss", "tier": 3, "note": "영국 타블로이드, 루머 비중 높음"},
     "talkSPORT (영국)": {"url": "https://talksport.com/football/feed/", "tier": 3, "note": "라디오 속보 빠름, 기자별 편차 큼"},
     "Metro Football (영국)": {"url": "https://metro.co.uk/sport/football/feed/", "tier": 3, "note": "타 매체 인용 루머 다수"},
@@ -44,10 +42,9 @@ FEEDS = {
 }
 
 # =====================================================================
-# 2. 유럽 주요 축구 기자 DB (30명) + 공신력(Tier) 및 담당 분야
+# 2. 유럽 주요 축구 기자 DB (30명) + 공신력(Tier)
 # =====================================================================
 JOURNALISTS = {
-    # Tier 1 기자 (최상위 공신력)
     "fabrizio romano": ("파브리지오 로마노", 1, "유럽 전역 / Here We Go"),
     "romano": ("파브리지오 로마노", 1, "유럽 전역 / Here We Go"),
     "david ornstein": ("데이비드 온스테인", 1, "EPL 최상위 / The Athletic"),
@@ -72,8 +69,6 @@ JOURNALISTS = {
     "kerry hau": ("케리 하우", 1, "바이에른 뮌헨 / Sky DE"),
     "james ducker": ("제임스 더커", 1, "맨유·맨시티 / Telegraph"),
     "paul hirst": ("폴 허스트", 1, "맨유·맨시티 / The Times"),
-
-    # Tier 2 기자 (신뢰도 높음)
     "matt law": ("맷 로", 2, "첼시·런던 구단 / Telegraph"),
     "ben jacobs": ("벤 제이콥스", 2, "EPL·사우디 리그"),
     "nizaar kinsella": ("니자르 킨셀라", 2, "첼시 전담 / BBC"),
@@ -87,8 +82,6 @@ JOURNALISTS = {
     "melissa reddy": ("멜리사 레디", 2, "리버풀·EPL / Sky Sports"),
     "miguel delaney": ("미겔 델라니", 2, "EPL / Independent"),
     "chris wheeler": ("크리스 휠러", 2, "맨유 / Daily Mail"),
-
-    # Tier 3 기자 (루머·찌라시 주의)
     "ekrem konur": ("에크렘 코누르", 3, "찌라시 비중 높음 주의"),
     "rudy galetti": ("루디 갈레티", 3, "루머 비중 높음 주의"),
     "graeme bailey": ("그레이엄 베일리", 3, "루머 비중 높음 주의"),
@@ -100,63 +93,28 @@ TIER_META = {
     3: {"badge": "🔴 Tier 3 (루머 주의)", "short": "Tier 3 (루머·교차검증 필요)"},
 }
 
-# =====================================================================
-# 3. 영문 구단명 -> 한글명(구글 드라이브 파일명 매칭용) + 기본 백업 로고
-# =====================================================================
-CLUB_MAP = {
-    # 프리미어리그
-    "arsenal": ("아스널", "https://a.espncdn.com/i/teamlogos/soccer/500/359.png"),
-    "chelsea": ("첼시", "https://a.espncdn.com/i/teamlogos/soccer/500/363.png"),
-    "liverpool": ("리버풀", "https://a.espncdn.com/i/teamlogos/soccer/500/364.png"),
-    "man city": ("맨시티", "https://a.espncdn.com/i/teamlogos/soccer/500/382.png"),
-    "manchester city": ("맨시티", "https://a.espncdn.com/i/teamlogos/soccer/500/382.png"),
-    "man utd": ("맨유", "https://a.espncdn.com/i/teamlogos/soccer/500/360.png"),
-    "manchester united": ("맨유", "https://a.espncdn.com/i/teamlogos/soccer/500/360.png"),
-    "tottenham": ("토트넘", "https://a.espncdn.com/i/teamlogos/soccer/500/367.png"),
-    "spurs": ("토트넘", "https://a.espncdn.com/i/teamlogos/soccer/500/367.png"),
-    "newcastle": ("뉴캐슬", "https://a.espncdn.com/i/teamlogos/soccer/500/361.png"),
-    "aston villa": ("아스톤빌라", "https://a.espncdn.com/i/teamlogos/soccer/500/362.png"),
-    "west ham": ("웨스트햄", "https://a.espncdn.com/i/teamlogos/soccer/500/371.png"),
-    "brighton": ("브라이튼", "https://a.espncdn.com/i/teamlogos/soccer/500/331.png"),
-    "everton": ("에버튼", "https://a.espncdn.com/i/teamlogos/soccer/500/368.png"),
-    "fulham": ("풀럼", "https://a.espncdn.com/i/teamlogos/soccer/500/370.png"),
-    "crystal palace": ("크리스탈팰리스", "https://a.espncdn.com/i/teamlogos/soccer/500/384.png"),
-    "brentford": ("브렌트포드", "https://a.espncdn.com/i/teamlogos/soccer/500/337.png"),
-    "wolves": ("울버햄튼", "https://a.espncdn.com/i/teamlogos/soccer/500/380.png"),
-    "nottingham forest": ("노팅엄", "https://a.espncdn.com/i/teamlogos/soccer/500/393.png"),
-    "bournemouth": ("본머스", "https://a.espncdn.com/i/teamlogos/soccer/500/349.png"),
-    # 라리가
-    "real madrid": ("레알마드리드", "https://a.espncdn.com/i/teamlogos/soccer/500/86.png"),
-    "barcelona": ("바르셀로나", "https://a.espncdn.com/i/teamlogos/soccer/500/83.png"),
-    "atletico": ("아틀레티코", "https://a.espncdn.com/i/teamlogos/soccer/500/1068.png"),
-    "sevilla": ("세비야", "https://a.espncdn.com/i/teamlogos/soccer/500/243.png"),
-    "villarreal": ("비야레알", "https://a.espncdn.com/i/teamlogos/soccer/500/102.png"),
-    # 분데스리가
-    "bayern": ("바이에른뮌헨", "https://a.espncdn.com/i/teamlogos/soccer/500/132.png"),
-    "dortmund": ("도르트문트", "https://a.espncdn.com/i/teamlogos/soccer/500/124.png"),
-    "leverkusen": ("레버쿠젠", "https://a.espncdn.com/i/teamlogos/soccer/500/131.png"),
-    "leipzig": ("라이프치히", "https://a.espncdn.com/i/teamlogos/soccer/500/11420.png"),
-    # 세리에A
-    "juventus": ("유벤투스", "https://a.espncdn.com/i/teamlogos/soccer/500/111.png"),
-    "ac milan": ("AC밀란", "https://a.espncdn.com/i/teamlogos/soccer/500/103.png"),
-    "inter": ("인터밀란", "https://a.espncdn.com/i/teamlogos/soccer/500/110.png"),
-    "napoli": ("나폴리", "https://a.espncdn.com/i/teamlogos/soccer/500/114.png"),
-    "roma": ("AS로마", "https://a.espncdn.com/i/teamlogos/soccer/500/104.png"),
-    "lazio": ("라치오", "https://a.espncdn.com/i/teamlogos/soccer/500/112.png"),
-    "atalanta": ("아탈란타", "https://a.espncdn.com/i/teamlogos/soccer/500/105.png"),
-    # 리그1 및 기타 유럽 구단
-    "psg": ("PSG", "https://a.espncdn.com/i/teamlogos/soccer/500/160.png"),
-    "paris saint-germain": ("PSG", "https://a.espncdn.com/i/teamlogos/soccer/500/160.png"),
-    "marseille": ("마르세유", "https://a.espncdn.com/i/teamlogos/soccer/500/176.png"),
-    "lyon": ("리옹", "https://a.espncdn.com/i/teamlogos/soccer/500/167.png"),
-    "monaco": ("모나코", "https://a.espncdn.com/i/teamlogos/soccer/500/174.png"),
-    "sporting": ("스포르팅", "https://a.espncdn.com/i/teamlogos/soccer/500/2250.png"),
-    "benfica": ("벤피카", "https://a.espncdn.com/i/teamlogos/soccer/500/1929.png"),
-    "porto": ("포르투", "https://a.espncdn.com/i/teamlogos/soccer/500/437.png"),
-    "fenerbahce": ("페네르바체", "https://a.espncdn.com/i/teamlogos/soccer/500/436.png"),
-    "galatasaray": ("갈라타사라이", "https://a.espncdn.com/i/teamlogos/soccer/500/432.png"),
-    "ajax": ("아약스", "https://a.espncdn.com/i/teamlogos/soccer/500/139.png"),
-    "psv": ("PSV", "https://a.espncdn.com/i/teamlogos/soccer/500/148.png"),
+# 영문 구단명 -> 한글명 (구글 드라이브 파일명 매칭용)
+CLUB_NAMES = {
+    "arsenal": "아스널", "chelsea": "첼시", "liverpool": "리버풀",
+    "man city": "맨시티", "manchester city": "맨시티",
+    "man utd": "맨유", "manchester united": "맨유",
+    "tottenham": "토트넘", "spurs": "토트넘",
+    "newcastle": "뉴캐슬", "aston villa": "아스톤빌라",
+    "west ham": "웨스트햄", "brighton": "브라이튼",
+    "everton": "에버튼", "fulham": "풀럼",
+    "crystal palace": "크리스탈팰리스", "brentford": "브렌트포드",
+    "wolves": "울버햄튼", "nottingham forest": "노팅엄", "bournemouth": "본머스",
+    "real madrid": "레알마드리드", "barcelona": "바르셀로나",
+    "atletico": "아틀레티코", "sevilla": "세비야", "villarreal": "비야레알",
+    "bayern": "바이에른뮌헨", "dortmund": "도르트문트",
+    "leverkusen": "레버쿠젠", "leipzig": "라이프치히",
+    "juventus": "유벤투스", "ac milan": "AC밀란", "inter": "인터밀란",
+    "napoli": "나폴리", "roma": "AS로마", "lazio": "라치오", "atalanta": "아탈란타",
+    "psg": "PSG", "paris saint-germain": "PSG",
+    "marseille": "마르세유", "lyon": "리옹", "monaco": "모나코",
+    "sporting": "스포르팅", "benfica": "벤피카", "porto": "포르투",
+    "fenerbahce": "페네르바체", "galatasaray": "갈라타사라이",
+    "ajax": "아약스", "psv": "PSV",
 }
 
 KEYWORDS = [
@@ -169,15 +127,14 @@ EXCLUDE_KEYWORDS = [
     "sign up", "newsletter", "line-ups", "lineups", "podcast", "quiz", "live blog", "watch:", "highlights"
 ]
 
-HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; MyFootballTransferBot/3.0)"}
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 KST = timezone(timedelta(hours=9))
 
 # =====================================================================
-# 4. 구글 드라이브 공유 폴더에서 구단 로고(.png/.jpg) 자동 로드
+# 3. 구글 드라이브 로고 로드 + 배경 자동 투명화
 # =====================================================================
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_gdrive_logos(folder_url: str) -> dict:
-    """공개된 구글 드라이브 폴더에서 {정규화된_구단명: 썸네일_URL} 딕셔너리 생성"""
     match = re.search(r"folders/([a-zA-Z0-9_-]+)", folder_url)
     if not match:
         return {}
@@ -197,22 +154,132 @@ def load_gdrive_logos(folder_url: str) -> dict:
                 base_name, ext = os.path.splitext(filename)
                 if ext.lower() in [".png", ".jpg", ".jpeg", ".webp"]:
                     key = base_name.replace(" ", "").lower()
-                    logos[key] = f"https://drive.google.com/thumbnail?id={file_id}&sz=w200"
+                    # 원본 PNG 투명도를 유지하는 구글 이미지 엔드포인트 사용
+                    logos[key] = f"https://lh3.googleusercontent.com/d/{file_id}=w200"
     except Exception:
         pass
     return logos
 
-def get_club_logo(kr_name: str, fallback_url: str, gdrive_logos: dict) -> str:
-    """구글 드라이브 로고를 최우선으로 찾고, 없으면 기본 로고 사용"""
+@st.cache_data(ttl=3600, show_spinner=False)
+def get_transparent_logo_bytes(url: str):
+    """이미지를 받아 외곽 흰색 배경을 투명하게 변환한 PNG 바이트 반환"""
+    try:
+        res = requests.get(url, headers=HEADERS, timeout=8)
+        res.raise_for_status()
+        img = Image.open(io.BytesIO(res.content)).convert("RGBA")
+        w, h = img.size
+        pixels = img.load()
+
+        # 모서리(테두리)에서 연결된 흰색/연회색 배경만 투명화 (로고 안쪽 흰색은 보호)
+        def is_bg(r, g, b, a):
+            return a > 0 and r > 235 and g > 235 and b > 235
+
+        visited = set()
+        queue = deque()
+        for x in range(w):
+            for y in (0, h - 1):
+                if is_bg(*pixels[x, y]):
+                    queue.append((x, y))
+                    visited.add((x, y))
+        for y in range(h):
+            for x in (0, w - 1):
+                if (x, y) not in visited and is_bg(*pixels[x, y]):
+                    queue.append((x, y))
+                    visited.add((x, y))
+
+        while queue:
+            cx, cy = queue.popleft()
+            pixels[cx, cy] = (255, 255, 255, 0)
+            for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in visited:
+                    if is_bg(*pixels[nx, ny]):
+                        visited.add((nx, ny))
+                        queue.append((nx, ny))
+
+        out = io.BytesIO()
+        img.save(out, format="PNG")
+        return out.getvalue()
+    except Exception:
+        return None
+
+def find_gdrive_logo_url(kr_name: str, gdrive_logos: dict):
     norm = kr_name.replace(" ", "").lower()
     if norm in gdrive_logos:
         return gdrive_logos[norm]
-    # 부분 일치 시도 (예: '바이에른뮌헨' <-> '뮌헨')
     for g_key, g_url in gdrive_logos.items():
-        if g_key in norm or norm in g_key:
+        if len(g_key) >= 2 and (g_key in norm or norm in g_key):
             return g_url
-    return fallback_url
+    return None
 
+def detect_clubs(title_en: str, title_ko: str, gdrive_logos: dict):
+    """영문 제목과 한글 번역 제목 모두에서 구단 및 드라이브 로고 자동 매칭"""
+    t_en = title_en.lower()
+    t_ko_norm = title_ko.replace(" ", "").lower()
+    found = {}
+
+    # 1) 영문 사전 매칭
+    for eng_key, kr_name in CLUB_NAMES.items():
+        if eng_key in t_en and kr_name not in found:
+            found[kr_name] = find_gdrive_logo_url(kr_name, gdrive_logos)
+
+    # 2) 드라이브 폴더에 있는 한글 파일명으로 직접 매칭
+    for g_key, g_url in gdrive_logos.items():
+        if len(g_key) >= 2 and g_key in t_ko_norm:
+            if not any(g_key in k.replace(" ", "").lower() for k in found):
+                found[g_key] = g_url
+
+    return list(found.items())
+
+# =====================================================================
+# 4. 안정적인 한글 번역 (고속 API + deep-translator 백업, 병렬 처리)
+# =====================================================================
+def translate_one(text: str) -> str:
+    # 1차: 구글 번역 고속 엔드포인트
+    try:
+        res = requests.get(
+            "https://translate.googleapis.com/translate_a/single",
+            params={"client": "gtx", "sl": "auto", "tl": "ko", "dt": "t", "q": text},
+            headers=HEADERS,
+            timeout=5
+        )
+        if res.status_code == 200:
+            data = res.json()
+            translated = "".join(part[0] for part in data[0] if part[0])
+            if translated and translated.strip():
+                return translated.strip()
+    except Exception:
+        pass
+
+    # 2차: deep-translator 백업
+    try:
+        translated = GoogleTranslator(source="auto", target="ko").translate(text)
+        if translated and translated.strip():
+            return translated.strip()
+    except Exception:
+        pass
+
+    return text
+
+def translate_batch_parallel(texts: list) -> dict:
+    """여러 기사 제목을 동시에 번역하고 세션에 저장 (실패 시 캐시 안 함)"""
+    if "ko_cache" not in st.session_state:
+        st.session_state["ko_cache"] = {}
+
+    cache = st.session_state["ko_cache"]
+    to_translate = [t for t in texts if t not in cache]
+
+    if to_translate:
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            results = list(executor.map(translate_one, to_translate))
+        for orig, ko in zip(to_translate, results):
+            if ko != orig:  # 번역 성공한 경우만 캐시 저장
+                cache[orig] = ko
+
+    return {t: cache.get(t, t) for t in texts}
+
+# =====================================================================
+# 5. RSS 수집
+# =====================================================================
 def is_transfer_news(title: str) -> bool:
     t = title.lower()
     if any(ex in t for ex in EXCLUDE_KEYWORDS):
@@ -220,22 +287,11 @@ def is_transfer_news(title: str) -> bool:
     return any(k in t for k in KEYWORDS)
 
 def detect_journalist(title: str):
-    """기사 제목에서 기자 이름과 공신력 감지"""
     t = title.lower()
     for key, (kr_name, tier, note) in JOURNALISTS.items():
         if key in t:
             return {"name": kr_name, "tier": tier, "note": note}
     return None
-
-def detect_clubs(title: str, gdrive_logos: dict):
-    """기사 제목에서 구단 감지 및 로고 매칭"""
-    t = title.lower()
-    found = {}
-    for eng_key, (kr_name, fallback_url) in CLUB_MAP.items():
-        if eng_key in t and kr_name not in found:
-            logo_url = get_club_logo(kr_name, fallback_url, gdrive_logos)
-            found[kr_name] = logo_url
-    return list(found.items())
 
 def parse_date(date_str: str):
     try:
@@ -245,13 +301,6 @@ def parse_date(date_str: str):
         return dt.astimezone(KST)
     except Exception:
         return datetime(1970, 1, 1, tzinfo=KST)
-
-@st.cache_data(ttl=3600, show_spinner=False)
-def translate_to_korean(text: str) -> str:
-    try:
-        return GoogleTranslator(source="en", target="ko").translate(text)
-    except Exception:
-        return text
 
 def fetch_single_feed(source_name: str, meta: dict):
     items = []
@@ -265,7 +314,6 @@ def fetch_single_feed(source_name: str, meta: dict):
                 pub_str = entry.get("published", entry.get("updated", ""))
                 dt = parse_date(pub_str)
                 journo = detect_journalist(title)
-                # 기자가 감지되면 기자 티어 우선, 아니면 언론사 기본 티어 적용
                 final_tier = journo["tier"] if journo else meta["tier"]
                 items.append({
                     "source": source_name,
@@ -293,7 +341,7 @@ def fetch_all_rumors(selected_sources):
     return all_results
 
 # =====================================================================
-# 5. 사이드바 (필터 · 구글 드라이브 로고 상태 · 신뢰도 설정)
+# 6. 사이드바 & 메인 화면
 # =====================================================================
 with st.sidebar:
     st.header("⚙️ 필터 및 설정")
@@ -301,9 +349,9 @@ with st.sidebar:
     gdrive_url = st.text_input("📁 구글 드라이브 로고 폴더 URL", value=DEFAULT_GDRIVE_FOLDER)
     gdrive_logos = load_gdrive_logos(gdrive_url)
     if gdrive_logos:
-        st.success(f"드라이브 로고 {len(gdrive_logos)}개 연동 완료!")
+        st.success(f"드라이브 로고 {len(gdrive_logos)}개 연동 (배경 자동 투명화)")
     else:
-        st.warning("드라이브 로고 미감지 (폴더 공유를 '링크 있는 모든 사용자'로 설정하면 자동 연동됩니다. 현재 기본 로고 사용 중)")
+        st.warning("드라이브 로고 미감지 (폴더 공유를 '링크 있는 모든 사용자'로 설정해 주세요)")
 
     selected_tiers = st.multiselect(
         "🏅 신뢰도(Tier) 필터",
@@ -325,38 +373,29 @@ with st.sidebar:
     if st.button("🔄 새로고침 (캐시 초기화)", type="primary", use_container_width=True):
         fetch_all_rumors.clear()
         load_gdrive_logos.clear()
+        get_transparent_logo_bytes.clear()
+        st.session_state["ko_cache"] = {}
         st.rerun()
 
-# =====================================================================
-# 6. 메인 화면
-# =====================================================================
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V3")
-st.caption("유럽 주요 언론사 18곳 + 기자 30명 공신력(Tier) 판별 · 구글 드라이브 로고 자동 연동")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V3.1")
+st.caption("유럽 주요 언론사 18곳 + 기자 30명 공신력(Tier) · 구글 드라이브 투명 로고 · 고속 한글 번역")
 
-with st.expander("📖 언론사·기자 신뢰도(Tier) 기준표 보기"):
-    col_t1, col_t2 = st.columns(2)
-    with col_t1:
-        st.markdown("**📰 언론사별 기본 공신력**")
-        for s_name, s_meta in FEEDS.items():
-            st.markdown(f"- {TIER_META[s_meta['tier']]['badge']} **{s_name}** : {s_meta['note']}")
-    with col_t2:
-        st.markdown("**🎙️ 주요 기자 공신력 (제목 감지 시 우선 적용)**")
-        seen_j = set()
-        for _, (j_name, j_tier, j_note) in JOURNALISTS.items():
-            if j_name not in seen_j:
-                seen_j.add(j_name)
-                st.markdown(f"- {TIER_META[j_tier]['badge']} **{j_name}** ({j_note})")
-
-with st.spinner("18개 해외 언론사에서 최신 이적 소식을 동시에 불러오는 중..."):
+with st.spinner("18개 해외 언론사에서 최신 이적 소식을 불러오는 중..."):
     raw_rumors = fetch_all_rumors(selected_sources)
 
-# 티어 필터 적용
-filtered_rumors = [r for r in raw_rumors if r["tier"] in selected_tiers]
+filtered_rumors = [r for r in raw_rumors if r["tier"] in selected_tiers][:max_items]
+
+# 병렬 한글 번역 실행
+if auto_translate and filtered_rumors:
+    with st.spinner("기사 제목을 한글로 번역하는 중..."):
+        ko_map = translate_batch_parallel([r["title_en"] for r in filtered_rumors])
+else:
+    ko_map = {r["title_en"]: r["title_en"] for r in filtered_rumors}
 
 display_list = []
-for item in filtered_rumors[:max_items]:
-    title_ko = translate_to_korean(item["title_en"]) if auto_translate else item["title_en"]
-    clubs = detect_clubs(item["title_en"], gdrive_logos)
+for item in filtered_rumors:
+    title_ko = ko_map.get(item["title_en"], item["title_en"])
+    clubs = detect_clubs(item["title_en"], title_ko, gdrive_logos)
     club_names = " ".join([c[0] for c in clubs])
     journo_name = item["journalist"]["name"] if item["journalist"] else ""
 
@@ -378,9 +417,16 @@ for item in display_list:
         col_logo, col_content = st.columns([1, 11])
 
         with col_logo:
+            logo_shown = False
             if item["clubs"]:
-                st.image(item["clubs"][0][1], width=52)
-            else:
+                for _, logo_url in item["clubs"]:
+                    if logo_url:
+                        img_bytes = get_transparent_logo_bytes(logo_url)
+                        if img_bytes:
+                            st.image(img_bytes, width=54)
+                            logo_shown = True
+                            break
+            if not logo_shown:
                 st.markdown("## ⚽")
 
         with col_content:
