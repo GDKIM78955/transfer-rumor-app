@@ -1,4 +1,4 @@
-import re, os, io, json, html, base64
+import re, os, io, json, html, time, base64
 from collections import deque, Counter
 from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V7.2", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V7.3", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
@@ -172,23 +172,33 @@ EXCLUDE_KW = [
 ]
 
 def call_gemini(api_key: str, primary_model: str, prompt: str, json_mode: bool = True):
-    fallback = "gemini-3.8-flash" if primary_model == "gemini-3.5-flash-lite" else "gemini-3.5-flash-lite"
+    models = []
+    for m in [primary_model, "gemini-2.5-flash", "gemini-2.5-flash-lite"]:
+        if m not in models:
+            models.append(m)
     last_err = ""
-    for m in [primary_model, fallback]:
+    for m in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={api_key.strip()}"
-        cfg = {"temperature": 0.35 if not json_mode else 0.25}
+        cfg = {"temperature": 0.3 if not json_mode else 0.25}
         if json_mode: cfg["responseMimeType"] = "application/json"
-        try:
-            r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": cfg}, timeout=30)
-            if r.status_code == 200:
-                txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-                return (json.loads(txt) if json_mode else txt), m, None
-            elif r.status_code == 429:
-                last_err = f"{m} 한도 초과(429)"; continue
-            else:
-                last_err = f"{m} 오류({r.status_code})"
-        except Exception as e:
-            last_err = str(e)
+        for attempt in range(2):
+            try:
+                r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": cfg}, timeout=25)
+                if r.status_code == 200:
+                    txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                    return (json.loads(txt) if json_mode else txt), m, None
+                elif r.status_code in (429, 503):
+                    last_err = f"{m} 일시 혼잡({r.status_code})"
+                    if attempt == 0:
+                        time.sleep(1.5)
+                        continue
+                    break
+                else:
+                    last_err = f"{m} 오류({r.status_code})"
+                    break
+            except Exception as e:
+                last_err = str(e)
+                break
     return None, None, last_err
 
 def fetch_article_body(url: str, fallback: str = "") -> str:
@@ -215,24 +225,23 @@ JSON 키:
 
 def generate_blog_post(api_key: str, model: str, item: dict, body: str):
     j_str = item["journalist"]["name"] if item["journalist"] else "현지 취재진"
-    prompt = f"""당신은 네이버 블로그·티스토리 상위 노출에 강한 유럽 축구 전문 블로거입니다.
-아래 기사 원문을 바탕으로 검색 유입(SEO)과 체류 시간을 높이는 자연스러운 장문 블로그 포스팅을 작성해 주세요.
-(복붙해서 바로 발행할 수 있도록 깔끔한 텍스트와 소제목으로 구성하고, 기계적인 번역투를 피하세요.)
+    prompt = f"""당신은 핵심만 깔끔하게 정리하는 유럽 축구 전문 블로거입니다.
+아래 기사 원문을 바탕으로 네이버 블로그·티스토리에 바로 복붙하기 좋은 **요약형 블로그 포스팅**을 작성해 주세요.
+장황한 설명은 빼고, 독자가 30초 안에 핵심을 파악할 수 있게 간결하고 읽기 쉽게 작성하세요.
 
 [기사 정보]
 - 언론사: {item['source']} (공신력 Tier {item['tier']}) / 기자: {j_str}
 - 진행 단계: {item['stage']} / 이적료: {item['fee']}
 - 원문 제목: {item['title_en']}
-- 원문 본문: {body if body else '(본문 수집 불가 - 제목과 맥락 기반 작성)'}
+- 원문 본문: {body if body else '(본문 수집 불가 - 제목 기준 작성)'}
 
-[필수 구성]
-1. 📌 클릭을 부르는 블로그 제목 후보 3개
-2. ⚽ 도입부 (독자의 흥미를 끄는 3~4줄 인트로)
-3. 📋 핵심 보도 내용 정리 (소제목 + 3~4개 문단으로 상세 서술)
-4. 🔎 언론사·기자 공신력(Tier {item['tier']}) 및 성사 가능성 분석
-5. 🧠 전술적 합류 효과 및 관전 포인트 (구단 입장에서 왜 필요한지)
-6. 💬 마무리 멘트 (댓글 소통 유도 질문 1줄) + 원문 출처 표기
-7. 🏷️ SEO 추천 해시태그 10개"""
+[구성 - 간결하게]
+1. 📌 블로그 제목 추천 2개
+2. ⚽ 한눈에 보는 요약 (2줄 인트로)
+3. 📋 핵심 팩트 정리 (불릿 포인트 3~4개, 각 1~2줄)
+4. 💡 공신력(Tier {item['tier']}) & 관전 포인트 (2~3줄)
+5. 💬 한 줄 마무리 + 원문 출처({item['link']})
+6. 🏷️ 핵심 해시태그 8개"""
     return call_gemini(api_key, model, prompt, False)
 
 def generate_briefing(api_key: str, model: str, items: list):
@@ -555,7 +564,7 @@ except Exception: default_key = ""
 with st.sidebar:
     st.header("🤖 AI 원문 분석 설정")
     gemini_key = st.text_input("🔑 Gemini API 키", value=default_key, type="password")
-    ai_model = st.selectbox("⚡ 기본 AI 모델 (한도 시 자동 전환)", ["gemini-3.5-flash-lite", "gemini-3.8-flash"], index=0)
+    ai_model = st.selectbox("⚡ 기본 AI 모델 (혼잡 시 자동 전환)", ["gemini-2.5-flash", "gemini-2.5-flash-lite"], index=0)
     st.divider()
     strict_mode = st.toggle("🎯 엄격한 선수 이적 필터", value=True)
     gdrive_url = st.text_input("📁 구글 드라이브 로고 폴더 URL", value=DEFAULT_GDRIVE_FOLDER)
@@ -564,14 +573,30 @@ with st.sidebar:
     auto_translate = st.toggle("한글 자동 번역 (무료)", value=True)
     auto_refresh = st.toggle("⏱️ 10분 자동 새로고침", value=False, help="켜두면 10분마다 최신 기사를 자동 갱신합니다. 포스팅 작업 중엔 꺼두세요.")
     if auto_refresh:
+        if not st.session_state.get("_ar_armed"):
+            st.session_state["next_refresh_ts"] = time.time() + 600
+        target_ms = int(st.session_state.get("next_refresh_ts", time.time() + 600) * 1000)
+        components.html(f"""<div id="cd" style="font-family:sans-serif;font-size:13px;font-weight:700;color:#10b981;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);border-radius:8px;padding:6px 10px;text-align:center;">다음 새로고침까지 계산 중...</div>
+        <script>
+          const t = {target_ms};
+          function tick(){{
+            const d = Math.max(0, Math.floor((t - Date.now()) / 1000));
+            const m = String(Math.floor(d / 60)).padStart(2, '0');
+            const s = String(d % 60).padStart(2, '0');
+            document.getElementById('cd').innerText = d > 0 ? '⏳ 다음 새로고침까지 ' + m + ':' + s : '🔄 새로고침 중...';
+          }}
+          tick(); setInterval(tick, 1000);
+        </script>""", height=38)
         @st.fragment(run_every="10m")
         def _ar():
             if st.session_state.get("_ar_armed"):
+                st.session_state["next_refresh_ts"] = time.time() + 600
                 fetch_all.clear(); st.rerun(scope="app")
             st.session_state["_ar_armed"] = True
         _ar()
     else:
         st.session_state["_ar_armed"] = False
+        st.session_state.pop("next_refresh_ts", None)
     time_filter = st.selectbox("🕒 보도 시간 필터", list(TIME_FILTERS.keys()), index=list(TIME_FILTERS.keys()).index(st.session_state["time_filter"]))
     st.session_state["time_filter"] = time_filter
     stage_filter = st.selectbox("📌 진행 단계 필터", STAGE_FILTERS, index=0)
@@ -580,10 +605,12 @@ with st.sidebar:
     max_items = st.slider("표시할 최대 기사 수", 10, 100, 35, step=5)
     if st.button("🔄 새로고침 (캐시 초기화)", type="primary", use_container_width=True):
         fetch_all.clear(); load_gdrive_logos.clear(); get_logo_bytes.clear()
-        st.session_state["ko_cache"] = {}; st.rerun()
+        st.session_state["ko_cache"] = {}
+        if auto_refresh: st.session_state["next_refresh_ts"] = time.time() + 600
+        st.rerun()
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V7.2")
-st.caption("1티어 기자 속보 + 25개 언론사 · 블로그 SEO 장문 원고 생성 · 확정/임박 필터 · 시간대 필터 · 포스팅 대기함")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V7.3")
+st.caption("1티어 기자 속보 + 25개 언론사 · 블로그 요약 원고 · 카운트다운 자동갱신 · 확정/임박 필터 · 포스팅 대기함")
 
 q_clubs = ["전체", "아스널", "맨시티", "맨유", "리버풀", "첼시", "토트넘", "레알마드리드", "바르셀로나", "바이에른뮌헨"]
 q_cols = st.columns(len(q_clubs))
@@ -606,7 +633,6 @@ for i, lbl in enumerate(t_labels):
 active_hours = TIME_FILTERS[st.session_state["time_filter"]]
 time_filtered_raw = all_raw if active_hours is None else [x for x in all_raw if x["hours_ago"] <= active_hours]
 
-# 진행 단계 & 이적 조건 필터 적용
 cond_filtered = []
 for x in time_filtered_raw:
     if stage_filter == "🔥 확정 + 임박" and x["stage"] not in ("확정 / 오피셜", "협상 임박"): continue
@@ -705,13 +731,13 @@ def render_list(items: list, prefix: str):
                     f'<div class="rumor-meta">🌐 {html.escape(item["title_en"])} &nbsp;|&nbsp; 💰 {html.escape(item["fee"])} &nbsp;|&nbsp; 🕒 {item["rel_time"]} &nbsp;|&nbsp; '
                     f'<a href="{item["link"]}" target="_blank">원문 보기 ↗</a></div></div>', unsafe_allow_html=True
                 )
-            with st.expander("✍️ 블로그 장문 원고 & 카페 리포트 생성"):
-                sub_blog, sub_cafe = st.tabs(["📝 블로그 장문 원고 (SEO 텍스트 + 썸네일)", "🎨 카페용 스카우팅 리포트 (PNG + 요약)"])
+            with st.expander("✍️ 블로그 요약 원고 & 카페 리포트 생성"):
+                sub_blog, sub_cafe = st.tabs(["📝 블로그 요약 원고 (텍스트 + 썸네일)", "🎨 카페용 스카우팅 리포트 (PNG + 요약)"])
                 with sub_blog:
-                    if st.button("✍️ 원문 읽고 블로그 장문 포스팅 작성 (텍스트)", key=f"blog_{prefix}_{idx}", type="primary"):
+                    if st.button("✍️ 원문 읽고 블로그 요약 포스팅 작성", key=f"blog_{prefix}_{idx}", type="primary"):
                         if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
                         else:
-                            with st.spinner("블로그 SEO 장문 원고 작성 중..."):
+                            with st.spinner("블로그 요약 원고 작성 중..."):
                                 body = fetch_article_body(item["link"], item["summary_rss"])
                                 b_res, _, b_err = generate_blog_post(gemini_key, ai_model, item, body)
                                 if b_res: st.session_state["blog_posts"][rk] = b_res
