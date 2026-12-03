@@ -1,5 +1,5 @@
 import re, os, io, json, html, time, base64
-from collections import deque, Counter
+from collections import deque, Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone, timedelta
@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V7.6", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V7.7", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
@@ -45,14 +45,24 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+# 1. 1티어 기자 속보 + 유럽 빅리그 & 중소리그 언론사 (42곳)
 FEEDS = {
-    "🎙️ 로마노 속보 (Romano)": {"url": "https://news.google.com/rss/search?q=%22Fabrizio+Romano%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "파브리지오 로마노 실시간"},
-    "🎙️ 온스테인 속보 (Ornstein)": {"url": "https://news.google.com/rss/search?q=%22David+Ornstein%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "데이비드 온스테인 실시간"},
-    "🎙️ 플레텐베르크 속보 (Sky DE)": {"url": "https://news.google.com/rss/search?q=%22Florian+Plettenberg%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "플레텐베르크 실시간"},
+    # 1티어 기자 실시간 속보
+    "🎙️ 로마노 속보 (Romano)": {"url": "https://news.google.com/rss/search?q=%22Fabrizio+Romano%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "파브리지오 로마노"},
+    "🎙️ 온스테인 속보 (Ornstein)": {"url": "https://news.google.com/rss/search?q=%22David+Ornstein%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "데이비드 온스테인"},
+    "🎙️ 플레텐베르크 속보 (Sky DE)": {"url": "https://news.google.com/rss/search?q=%22Florian+Plettenberg%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "분데스리가 1티어"},
+    "🎙️ 디 마르지오 속보 (Di Marzio)": {"url": "https://news.google.com/rss/search?q=%22Di+Marzio%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "세리에A 1티어"},
+    "🎙️ 모레토 속보 (Moretto)": {"url": "https://news.google.com/rss/search?q=%22Matteo+Moretto%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "라리가·세리에 1티어"},
+    "🎙️ 타볼리에리 속보 (벨기에)": {"url": "https://news.google.com/rss/search?q=%22Sacha+Tavolieri%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "벨기에·프랑스 1티어"},
+    "🎙️ 사분주오을루 속보 (튀르키예)": {"url": "https://news.google.com/rss/search?q=%22Yagiz+Sabuncuoglu%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "튀르키예 1티어"},
+    # Tier 1 정론지
     "BBC Sport (영국)": {"url": "https://feeds.bbci.co.uk/sport/football/rss.xml", "tier": 1, "note": "영국 공영방송"},
     "BBC Scotland (스코틀랜드)": {"url": "https://feeds.bbci.co.uk/sport/scotland/football/rss.xml", "tier": 1, "note": "스코틀랜드 최상위"},
     "The Athletic (글로벌)": {"url": "https://www.nytimes.com/athletic/rss/football/", "tier": 1, "note": "1티어 기자진"},
     "The Guardian (영국)": {"url": "https://www.theguardian.com/football/rss", "tier": 1, "note": "영국 정론지"},
+    "L'Équipe 속보 (프랑스)": {"url": "https://news.google.com/rss/search?q=%22L'Equipe%22+transfer+football&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "프랑스 최고 권위"},
+    "Kicker 속보 (독일)": {"url": "https://news.google.com/rss/search?q=%22Kicker%22+transfer+Bundesliga&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "독일 정론지"},
+    # Tier 2 주요 유력지 & 빅리그
     "Sky Sports (영국)": {"url": "https://www.skysports.com/rss/11095", "tier": 2, "note": "영국 스포츠 방송"},
     "ESPN Soccer (글로벌)": {"url": "https://www.espn.com/espn/rss/soccer/news", "tier": 2, "note": "글로벌 스포츠"},
     "Evening Standard (런던)": {"url": "https://www.standard.co.uk/sport/football/rss", "tier": 2, "note": "런던 구단"},
@@ -62,18 +72,28 @@ FEEDS = {
     "Football Espana (스페인)": {"url": "https://www.football-espana.net/feed", "tier": 2, "note": "라리가"},
     "Get Football Spain (스페인)": {"url": "https://www.getfootballnewsspain.com/feed/", "tier": 2, "note": "스페인 요약"},
     "Diario AS (스페인)": {"url": "https://en.as.com/rss/soccer/index.xml", "tier": 2, "note": "스페인 스포츠지"},
+    "Marca 속보 (스페인)": {"url": "https://news.google.com/rss/search?q=%22Marca%22+transfer+football&hl=en-GB&gl=GB&ceid=GB:en", "tier": 2, "note": "스페인 유력지"},
     "GGFN (독일 분데스리가)": {"url": "https://www.getfootballnewsgermany.com/feed/", "tier": 2, "note": "독일 종합"},
+    "Bild 속보 (독일)": {"url": "https://news.google.com/rss/search?q=%22Bild%22+transfer+Bundesliga&hl=en-GB&gl=GB&ceid=GB:en", "tier": 2, "note": "독일 속보"},
     "GFFN (프랑스 리그1)": {"url": "https://www.getfootballnewsfrance.com/feed/", "tier": 2, "note": "프랑스 종합"},
+    # 유럽 중소리그 전문 피드
     "Get Football Benelux (네/벨)": {"url": "https://getfootballnewsbene.com/feed/", "tier": 2, "note": "네덜란드·벨기에"},
-    "Football Oranje (네덜란드)": {"url": "https://www.football-oranje.com/feed/", "tier": 2, "note": "네덜란드 전문"},
-    "PortuGOAL (포르투갈)": {"url": "https://portugoal.net/index.php?format=feed&type=rss", "tier": 2, "note": "포르투갈 전문"},
-    "Turkish Football (튀르키예)": {"url": "https://turkish-football.com/feed/", "tier": 2, "note": "튀르키예 전문"},
+    "Football Oranje (네덜란드)": {"url": "https://www.football-oranje.com/feed/", "tier": 2, "note": "에레디비시 전문"},
+    "PortuGOAL (포르투갈)": {"url": "https://portugoal.net/index.php?format=feed&type=rss", "tier": 2, "note": "프리메이라리가"},
+    "포르투갈 속보 (A Bola/Record)": {"url": "https://news.google.com/rss/search?q=(%22A+Bola%22+OR+%22Record%22+OR+%22O+Jogo%22)+transfer+football&hl=en-GB&gl=GB&ceid=GB:en", "tier": 2, "note": "포르투갈 3대지"},
+    "Turkish Football (튀르키예)": {"url": "https://turkish-football.com/feed/", "tier": 2, "note": "쉬페르리그 전문"},
+    "그리스·오스트리아·스위스 속보": {"url": "https://news.google.com/rss/search?q=(%22Olympiacos%22+OR+%22PAOK%22+OR+%22Salzburg%22+OR+%22Sturm+Graz%22+OR+%22Young+Boys%22+OR+%22Basel%22)+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 2, "note": "중부·남부 유럽"},
+    "북유럽 리그 속보 (덴·노·스)": {"url": "https://news.google.com/rss/search?q=(%22Allsvenskan%22+OR+%22Eliteserien%22+OR+%22FC+Copenhagen%22+OR+%22Midtjylland%22+OR+%22Bodo%2FGlimt%22)+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 2, "note": "스칸디나비아"},
+    "잉글랜드 챔피언십(EFL) 속보": {"url": "https://news.google.com/rss/search?q=%22Championship%22+transfer+football+(Leeds+OR+Leicester+OR+Sunderland+OR+Sheffield+OR+Burnley)&hl=en-GB&gl=GB&ceid=GB:en", "tier": 2, "note": "잉글랜드 2부"},
+    "Daily Record (스코틀랜드)": {"url": "https://www.dailyrecord.co.uk/sport/football/football-transfer-news/?service=rss", "tier": 2, "note": "셀틱·레인저스"},
+    # Tier 3 타블로이드/루머
     "Mirror Transfer (영국)": {"url": "https://www.mirror.co.uk/sport/football/transfer-news/?service=rss", "tier": 3, "note": "타블로이드"},
     "talkSPORT (영국)": {"url": "https://talksport.com/football/feed/", "tier": 3, "note": "라디오 속보"},
     "Metro Football (영국)": {"url": "https://metro.co.uk/sport/football/feed/", "tier": 3, "note": "인용 루머"},
     "Daily Mail Football (영국)": {"url": "https://www.dailymail.co.uk/sport/football/index.rss", "tier": 3, "note": "전담 외 주의"},
     "TEAMtalk (영국)": {"url": "https://www.teamtalk.com/feed", "tier": 3, "note": "이적 루머"},
     "CaughtOffside (영국/이적)": {"url": "https://www.caughtoffside.com/feed/", "tier": 3, "note": "칼럼 외 주의"},
+    "FourFourTwo (글로벌)": {"url": "https://www.fourfourtwo.com/feeds/all", "tier": 3, "note": "축구 매거진"},
 }
 
 JOURNALISTS = {
@@ -85,14 +105,20 @@ JOURNALISTS = {
     "cortegana": ("마리오 코르테가나", 1, "레알 마드리드"), "loic tanzi": ("로익 탄지", 1, "프랑스·PSG"),
     "fabrice hawkins": ("파브리스 호킨스", 1, "프랑스·PSG"), "patrick berger": ("파트리크 베르거", 1, "분데스리가"),
     "kerry hau": ("케리 하우", 1, "뮌헨"), "james ducker": ("제임스 더커", 1, "맨유·맨시티"),
-    "paul hirst": ("폴 허스트", 1, "맨유·맨시티"), "mike verweij": ("마이크 페르베이", 1, "네덜란드"),
-    "rik elfrink": ("릭 엘프링크", 1, "PSV"), "sabuncuoglu": ("야으즈 사분주오을루", 1, "튀르키예"),
-    "tavolieri": ("사샤 타볼리에리", 1, "벨기에"), "bruno andrade": ("브루노 안드라데", 1, "포르투갈·브라질"),
+    "paul hirst": ("폴 허스트", 1, "맨유·맨시티"), "mike verweij": ("마이크 페르베이", 1, "네덜란드·아약스"),
+    "rik elfrink": ("릭 엘프링크", 1, "네덜란드·PSV"), "martijn krabbendam": ("마르테인 크라벤담", 1, "페예노르트"),
+    "sabuncuoglu": ("야으즈 사분주오을루", 1, "튀르키예"), "tavolieri": ("사샤 타볼리에리", 1, "벨기에"),
+    "bruno andrade": ("브루노 안드라데", 1, "포르투갈·브라질"), "pedro almeida": ("페드루 알메이다", 2, "포르투갈"),
+    "romeo agresti": ("로메오 아그레스티", 1, "유벤투스"), "daniele longo": ("다니엘레 롱고", 2, "AC밀란"),
+    "gianluca": ("디 마르지오 팀", 1, "이탈리아"), "charles watts": ("찰스 왓츠", 1, "아스널 전담"),
+    "david lynch": ("데이비드 린치", 1, "리버풀 전담"), "sam lee": ("샘 리", 1, "맨시티 전담"),
+    "laurie whitwell": ("로리 휘트웰", 1, "맨유 전담"), "adam crafton": ("아담 크래프턴", 1, "The Athletic"),
     "matt law": ("맷 로", 2, "첼시·런던"), "ben jacobs": ("벤 제이콥스", 2, "EPL·사우디"),
     "kinsella": ("니자르 킨셀라", 2, "첼시"), "pedulla": ("알프레도 페둘라", 2, "세리에A"),
     "gerard romero": ("헤라르드 로메로", 2, "바르셀로나"), "santi aouna": ("산티 아우나", 2, "프랑스·중동"),
     "dharmesh sheth": ("다르메쉬 셰스", 2, "Sky Sports"), "alex crook": ("알렉스 크룩", 2, "talkSPORT"),
     "melissa reddy": ("멜리사 레디", 2, "리버풀·EPL"), "pedro sepulveda": ("페드루 세풀베다", 2, "포르투갈"),
+    "farzam abolhosseini": ("파르잠 아볼호세이니", 1, "덴마크·북유럽"), "tomasz wlodarczyk": ("토마시 브워다르치크", 1, "폴란드"),
     "ekrem konur": ("에크렘 코누르", 3, "루머 주의"), "rudy galetti": ("루디 갈레티", 3, "루머 주의"),
     "nicolo schira": ("니콜로 스키라", 3, "편차 큼"),
 }
@@ -124,6 +150,9 @@ CLUB_DB = {
     "wolves": ("울버햄튼", ["울버햄튼", "울브스"], "https://a.espncdn.com/i/teamlogos/soccer/500/380.png"),
     "nottingham forest": ("노팅엄", ["노팅엄"], "https://a.espncdn.com/i/teamlogos/soccer/500/393.png"),
     "bournemouth": ("본머스", ["본머스"], "https://a.espncdn.com/i/teamlogos/soccer/500/349.png"),
+    "leeds": ("리즈", ["리즈", "leeds"], "https://a.espncdn.com/i/teamlogos/soccer/500/357.png"),
+    "leicester": ("레스터", ["레스터", "leicester"], "https://a.espncdn.com/i/teamlogos/soccer/500/375.png"),
+    "sunderland": ("선덜랜드", ["선덜랜드"], "https://a.espncdn.com/i/teamlogos/soccer/500/366.png"),
     "real madrid": ("레알마드리드", ["레알마드리드", "레알"], "https://a.espncdn.com/i/teamlogos/soccer/500/86.png"),
     "barcelona": ("바르셀로나", ["바르셀로나", "바르샤"], "https://a.espncdn.com/i/teamlogos/soccer/500/83.png"),
     "atletico": ("아틀레티코", ["아틀레티코"], "https://a.espncdn.com/i/teamlogos/soccer/500/1068.png"),
@@ -143,16 +172,31 @@ CLUB_DB = {
     "marseille": ("마르세유", ["마르세유"], "https://a.espncdn.com/i/teamlogos/soccer/500/176.png"),
     "lyon": ("리옹", ["리옹"], "https://a.espncdn.com/i/teamlogos/soccer/500/167.png"),
     "monaco": ("모나코", ["모나코"], "https://a.espncdn.com/i/teamlogos/soccer/500/174.png"),
+    # 중소리그 주요 구단
     "sporting": ("스포르팅", ["스포르팅"], "https://a.espncdn.com/i/teamlogos/soccer/500/2250.png"),
     "benfica": ("벤피카", ["벤피카"], "https://a.espncdn.com/i/teamlogos/soccer/500/1929.png"),
     "porto": ("포르투", ["포르투"], "https://a.espncdn.com/i/teamlogos/soccer/500/437.png"),
+    "braga": ("브라가", ["브라가"], "https://a.espncdn.com/i/teamlogos/soccer/500/2994.png"),
     "fenerbahce": ("페네르바체", ["페네르바체"], "https://a.espncdn.com/i/teamlogos/soccer/500/436.png"),
     "galatasaray": ("갈라타사라이", ["갈라타사라이"], "https://a.espncdn.com/i/teamlogos/soccer/500/432.png"),
+    "besiktas": ("베식타스", ["베식타스"], "https://a.espncdn.com/i/teamlogos/soccer/500/1895.png"),
     "ajax": ("아약스", ["아약스"], "https://a.espncdn.com/i/teamlogos/soccer/500/139.png"),
     "psv": ("PSV", ["psv"], "https://a.espncdn.com/i/teamlogos/soccer/500/148.png"),
     "feyenoord": ("페예노르트", ["페예노르트"], "https://a.espncdn.com/i/teamlogos/soccer/500/142.png"),
+    "az alkmaar": ("AZ알크마르", ["알크마르"], "https://a.espncdn.com/i/teamlogos/soccer/500/140.png"),
     "celtic": ("셀틱", ["셀틱"], "https://a.espncdn.com/i/teamlogos/soccer/500/256.png"),
     "rangers": ("레인저스", ["레인저스"], "https://a.espncdn.com/i/teamlogos/soccer/500/257.png"),
+    "club brugge": ("클럽브뤼허", ["브뤼허"], "https://a.espncdn.com/i/teamlogos/soccer/500/570.png"),
+    "anderlecht": ("안데를레흐트", ["안데를레흐트"], "https://a.espncdn.com/i/teamlogos/soccer/500/441.png"),
+    "olympiacos": ("올림피아코스", ["올림피아코스"], "https://a.espncdn.com/i/teamlogos/soccer/500/435.png"),
+    "paok": ("PAOK", ["paok"], "https://a.espncdn.com/i/teamlogos/soccer/500/606.png"),
+    "salzburg": ("잘츠부르크", ["잘츠부르크"], "https://a.espncdn.com/i/teamlogos/soccer/500/2790.png"),
+    "sturm graz": ("슈투름그라츠", ["슈투름그라츠"], "https://a.espncdn.com/i/teamlogos/soccer/500/444.png"),
+    "young boys": ("영보이즈", ["영보이즈"], "https://a.espncdn.com/i/teamlogos/soccer/500/2722.png"),
+    "basel": ("바젤", ["바젤"], "https://a.espncdn.com/i/teamlogos/soccer/500/456.png"),
+    "copenhagen": ("코펜하겐", ["코펜하겐"], "https://a.espncdn.com/i/teamlogos/soccer/500/909.png"),
+    "midtjylland": ("미트윌란", ["미트윌란"], "https://a.espncdn.com/i/teamlogos/soccer/500/10189.png"),
+    "bodo/glimt": ("보되/글림트", ["보되글림트", "보되"], "https://a.espncdn.com/i/teamlogos/soccer/500/2988.png"),
 }
 
 STRICT_PHRASES = [
@@ -435,7 +479,7 @@ def fetch_one(src: str, meta: dict, strict: bool):
 @st.cache_data(ttl=300, show_spinner=False)
 def fetch_all(sources, strict: bool):
     res = []
-    with ThreadPoolExecutor(max_workers=16) as ex:
+    with ThreadPoolExecutor(max_workers=20) as ex:
         for f in [ex.submit(fetch_one, s, FEEDS[s], strict) for s in sources]: res.extend(f.result())
     res.sort(key=lambda x: x["dt"], reverse=True)
     return res
@@ -634,7 +678,7 @@ with st.sidebar:
     strict_mode = st.toggle("🎯 엄격한 선수 이적 필터", value=True)
     gdrive_url = st.text_input("📁 구글 드라이브 로고 폴더 URL", value=DEFAULT_GDRIVE_FOLDER)
     gdrive_logos = load_gdrive_logos(gdrive_url)
-    selected_sources = st.multiselect("📰 언론사 & 1티어 기자 피드 (28곳)", list(FEEDS.keys()), default=list(FEEDS.keys()))
+    selected_sources = st.multiselect("📰 언론사 & 1티어 기자 피드 (42곳)", list(FEEDS.keys()), default=list(FEEDS.keys()))
     auto_translate = st.toggle("한글 자동 번역 (무료)", value=True)
     auto_refresh = st.toggle("⏱️ 10분 자동 새로고침", value=False, help="켜두면 10분마다 최신 기사를 자동 갱신합니다.")
     if auto_refresh:
@@ -665,15 +709,15 @@ with st.sidebar:
     stage_filter = st.selectbox("📌 진행 단계 필터", STAGE_FILTERS, index=0)
     fee_filter = st.selectbox("💰 이적 조건 필터", FEE_FILTERS, index=0)
     search_query = st.text_input("🔍 선수 / 구단 / 기자 검색", value=st.session_state["quick_club"])
-    max_items = st.slider("표시할 최대 기사 수", 10, 100, 35, step=5)
+    max_items = st.slider("표시할 최대 기사 수", 10, 100, 40, step=5)
     if st.button("🔄 새로고침 (캐시 초기화)", type="primary", use_container_width=True):
         fetch_all.clear(); load_gdrive_logos.clear(); get_logo_bytes.clear(); get_available_models.clear()
         st.session_state["ko_cache"] = {}
         if auto_refresh: st.session_state["next_refresh_ts"] = time.time() + 600
         st.rerun()
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V7.6")
-st.caption("1티어 기자 속보 + 25개 언론사 · 블로그 표 요약(원클릭 복사) · 카운트다운 자동갱신 · 포스팅 대기함")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V7.7")
+st.caption("1티어 기자 + 유럽 빅리그·중소리그 42곳 · 동시 언급 출처 확인 · 블로그 표 요약 · 카운트다운 자동갱신")
 
 q_clubs = ["전체", "아스널", "맨시티", "맨유", "리버풀", "첼시", "토트넘", "레알마드리드", "바르셀로나", "바이에른뮌헨"]
 q_cols = st.columns(len(q_clubs))
@@ -681,7 +725,7 @@ for i, qc in enumerate(q_clubs):
     if q_cols[i].button(qc, use_container_width=True):
         st.session_state["quick_club"] = "" if qc == "전체" else qc; st.rerun()
 
-with st.spinner("1티어 기자 속보 및 25개 언론사에서 선수 이적 루머를 불러오는 중..."):
+with st.spinner("1티어 기자 속보 및 유럽 빅리그·중소리그 42곳에서 이적 루머를 불러오는 중..."):
     all_raw = fetch_all(selected_sources, strict_mode)
 
 t_labels = ["전체", "1시간 이내", "3시간 이내", "6시간 이내", "12시간 이내", "24시간 이내"]
@@ -709,12 +753,15 @@ raw = cond_filtered[:max_items]
 ko_map = translate_batch([r["title_en"] for r in raw]) if (auto_translate and raw) else {r["title_en"]: r["title_en"] for r in raw}
 
 club_counter = Counter()
+club_articles = defaultdict(list)
 all_enriched = []
 for item in raw:
     t_ko = ko_map.get(item["title_en"], item["title_en"])
     clubs = detect_clubs(item["title_en"], t_ko, gdrive_logos)
-    for c in clubs: club_counter[c[0]] += 1
     c_item = item.copy(); c_item["title_ko"] = t_ko; c_item["clubs"] = clubs
+    for c in clubs:
+        club_counter[c[0]] += 1
+        club_articles[c[0]].append(c_item)
     all_enriched.append(c_item)
 
 processed = []
@@ -723,7 +770,15 @@ for item in all_enriched:
         q = search_query.lower()
         txt = f"{item['title_en']} {item['title_ko']} {' '.join(c[0] for c in item['clubs'])} {item['journalist']['name'] if item['journalist'] else ''} {item['source']}".lower()
         if q not in txt: continue
-    item["hot_cnt"] = max([club_counter[c[0]] for c in item["clubs"]], default=0)
+    if item["clubs"]:
+        top_club = max([c[0] for c in item["clubs"]], key=lambda cn: club_counter[cn])
+        item["hot_cnt"] = club_counter[top_club]
+        item["hot_club"] = top_club
+        item["related_articles"] = [a for a in club_articles[top_club] if a["link"] != item["link"]]
+    else:
+        item["hot_cnt"] = 0
+        item["hot_club"] = ""
+        item["related_articles"] = []
     processed.append(item)
 
 c_b1, c_b2 = st.columns(2)
@@ -785,7 +840,7 @@ def render_list(items: list, prefix: str):
                 tm = TIER_META[item["tier"]]
                 c_html = "".join([f'<span class="badge-club">#{html.escape(c[0])}</span>' for c in item["clubs"]])
                 j_html = f'<span class="badge-journo">🎙️ {html.escape(item["journalist"]["name"])}</span>' if item["journalist"] else ""
-                h_html = f'<span class="badge-hot">🔥 {item.get("hot_cnt",0)}건 동시 언급</span>' if item.get("hot_cnt", 0) >= 3 else ""
+                h_html = f'<span class="badge-hot">🔥 {html.escape(item.get("hot_club",""))} {item.get("hot_cnt",0)}건 동시 언급</span>' if item.get("hot_cnt", 0) >= 2 else ""
                 st.markdown(
                     f'<div class="tier-bar-{item["tier"]}"><div class="rumor-header">'
                     f'<span class="badge {tm["css"]}">{tm["badge"]}</span><span class="badge-stage">{html.escape(item["stage"])}</span>'
@@ -794,6 +849,11 @@ def render_list(items: list, prefix: str):
                     f'<div class="rumor-meta">🌐 {html.escape(item["title_en"])} &nbsp;|&nbsp; 💰 {html.escape(item["fee"])} &nbsp;|&nbsp; 🕒 {item["rel_time"]} &nbsp;|&nbsp; '
                     f'<a href="{item["link"]}" target="_blank">원문 보기 ↗</a></div></div>', unsafe_allow_html=True
                 )
+            if item.get("related_articles"):
+                with st.expander(f"🔍 '{item['hot_club']}' 동시 언급된 다른 언론사 ({len(item['related_articles'])}건)"):
+                    for rel in item["related_articles"][:8]:
+                        rtm = TIER_META[rel["tier"]]
+                        st.markdown(f"- **{rtm['badge']}** `{rel['source']}` ({rel['rel_time']}) — [{rel['title_ko']}]({rel['link']})")
             with st.expander("✍️ 블로그 표 요약 & 카페 리포트 생성"):
                 if st.button("✨ 원문 읽고 AI 요약 생성 (블로그 표 + 카페 리포트 동시 완성)", key=f"ai_{prefix}_{idx}", type="primary"):
                     if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
