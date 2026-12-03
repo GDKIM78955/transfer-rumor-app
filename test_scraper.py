@@ -1,11 +1,14 @@
 import requests
 import feedparser
 
-# 1. 수집할 고정 주소 (우체통 목록)
+# 1. 수집할 고정 주소 (유럽 주요 축구 언론사 RSS)
 FEEDS = {
-    "Reddit r/soccer": "https://www.reddit.com/r/soccer/new/.rss?limit=40",
     "BBC Sport": "https://feeds.bbci.co.uk/sport/football/rss.xml",
-    "Sky Sports": "https://www.skysports.com/rss/12040",
+    "Sky Sports Football": "https://www.skysports.com/rss/11095",
+    "The Guardian": "https://www.theguardian.com/football/rss",
+    "The Athletic": "https://www.nytimes.com/athletic/rss/football/",
+    "ESPN Soccer": "https://www.espn.com/espn/rss/soccer/news",
+    "Football Italia": "https://www.football-italia.net/feed/",
 }
 
 # 2. 이적 루머 필터링용 키워드 (1~2티어 기자 + 이적 핵심 단어)
@@ -14,10 +17,10 @@ KEYWORDS = [
     "romano", "ornstein", "plettenberg", "di marzio", "moretto", "joyce", "mokbel",
     # 이적 관련 핵심 표현
     "here we go", "transfer", "bid", "offer", "sign", "signing", "deal",
-    "agreement", "loan", "medical", "release clause", "fee", "official", "target"
+    "agreement", "loan", "medical", "release clause", "fee", "official", "target", "gossip"
 ]
 
-# 레딧 차단(429 에러) 방지용 커스텀 헤더
+# 차단 방지용 커스텀 헤더
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (compatible; MyFootballTransferBot/1.0)"
 }
