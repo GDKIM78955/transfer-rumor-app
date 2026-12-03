@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V7.3", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V7.4", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
@@ -171,13 +171,37 @@ EXCLUDE_KW = [
     "world cup", "referee", "var ", "red card", "injury", "injured", "ruled out", "women's", "wsl"
 ]
 
-def call_gemini(api_key: str, primary_model: str, prompt: str, json_mode: bool = True):
-    models = []
-    for m in [primary_model, "gemini-2.5-flash", "gemini-2.5-flash-lite"]:
-        if m not in models:
-            models.append(m)
+@st.cache_data(ttl=1800, show_spinner=False)
+def get_available_models(api_key: str) -> list:
+    try:
+        r = requests.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key.strip()}", timeout=10)
+        if r.status_code == 200:
+            avail = [
+                m["name"].replace("models/", "")
+                for m in r.json().get("models", [])
+                if "generateContent" in m.get("supportedGenerationMethods", [])
+                and "gemini" in m["name"].lower()
+            ]
+            # 1순위: 가장 가볍고 한도가 넉넉한 lite 모델, 2순위: 일반 flash 모델
+            lite = sorted([m for m in avail if "lite" in m.lower() and "tts" not in m.lower()], reverse=True)
+            flash = sorted([m for m in avail if "flash" in m.lower() and "lite" not in m.lower() and "tts" not in m.lower() and "image" not in m.lower()], reverse=True)
+            return lite + flash or avail
+    except Exception:
+        pass
+    return []
+
+def call_gemini(api_key: str, mode: str, prompt: str, json_mode: bool = True):
+    discovered = get_available_models(api_key)
+    if mode == "일반 flash 우선":
+        flash = [m for m in discovered if "lite" not in m.lower()]
+        lite = [m for m in discovered if "lite" in m.lower()]
+        models = flash + lite
+    else:
+        models = discovered
+    if not models:
+        return None, None, "사용 가능한 Gemini 모델을 찾지 못했습니다. API 키를 확인해 주세요."
     last_err = ""
-    for m in models:
+    for m in models[:5]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={api_key.strip()}"
         cfg = {"temperature": 0.3 if not json_mode else 0.25}
         if json_mode: cfg["responseMimeType"] = "application/json"
@@ -213,17 +237,17 @@ def fetch_article_body(url: str, fallback: str = "") -> str:
         pass
     return re.sub(r"<[^>]+>", " ", fallback or "").strip()[:2000]
 
-def analyze_article(api_key: str, model: str, item: dict, body: str):
+def analyze_article(api_key: str, mode: str, item: dict, body: str):
     prompt = f"""유럽 축구 이적시장 전문 애널리스트로서 아래 기사 원문을 읽고 JSON으로만 응답하세요.
 언론사: {item['source']} (Tier {item['tier']}) / 원문 제목: {item['title_en']}
 원문 본문: {body if body else '(본문 수집 불가 - 제목 기준 분석)'}
 JSON 키:
 {{"player_name":"핵심 선수 한글명","age_pos":"나이·포지션","from_club":"원소속팀 한글명","to_club":"영입 구단 한글명","fee":"이적료/조건","stage":"확정/오피셜, 협상 임박, 오퍼/협상, 재계약 논의, 관심/링크 중 택1","headline_ko":"카페 제목용 한 줄 요약","summary_points":["팩트1","팩트2","팩트3"],"scout_comment":"전술적 배경 및 성사 가능성 2문장"}}"""
-    res, used, err = call_gemini(api_key, model, prompt, True)
+    res, used, err = call_gemini(api_key, mode, prompt, True)
     if res: res["_used_model"] = used
     return res, err
 
-def generate_blog_post(api_key: str, model: str, item: dict, body: str):
+def generate_blog_post(api_key: str, mode: str, item: dict, body: str):
     j_str = item["journalist"]["name"] if item["journalist"] else "현지 취재진"
     prompt = f"""당신은 핵심만 깔끔하게 정리하는 유럽 축구 전문 블로거입니다.
 아래 기사 원문을 바탕으로 네이버 블로그·티스토리에 바로 복붙하기 좋은 **요약형 블로그 포스팅**을 작성해 주세요.
@@ -242,15 +266,15 @@ def generate_blog_post(api_key: str, model: str, item: dict, body: str):
 4. 💡 공신력(Tier {item['tier']}) & 관전 포인트 (2~3줄)
 5. 💬 한 줄 마무리 + 원문 출처({item['link']})
 6. 🏷️ 핵심 해시태그 8개"""
-    return call_gemini(api_key, model, prompt, False)
+    return call_gemini(api_key, mode, prompt, False)
 
-def generate_briefing(api_key: str, model: str, items: list):
+def generate_briefing(api_key: str, mode: str, items: list):
     top = [x for x in items if x["tier"] in (1, 2)][:10]
     lines = "\n".join([f"- [Tier {x['tier']}/{x['source']}] {x['title_ko']}" for x in top])
     prompt = f"아래 오늘의 유럽 축구 이적시장 핵심 소식으로 카페·블로그용 '오늘의 이적시장 1분 브리핑' 글을 작성해 주세요. 제목 1줄 + 핵심 5~6건 번호 정리(각 2줄) + 한 줄 총평과 해시태그.\n{lines}"
-    return call_gemini(api_key, model, prompt, False)
+    return call_gemini(api_key, mode, prompt, False)
 
-def generate_club_roundup(api_key: str, model: str, club_name: str, items: list):
+def generate_club_roundup(api_key: str, mode: str, club_name: str, items: list):
     club_items = [x for x in items if any(c[0] == club_name for c in x["clubs"])][:12]
     if not club_items:
         return None, None, f"현재 불러온 기사 중 '{club_name}' 관련 루머가 없습니다."
@@ -262,7 +286,7 @@ def generate_club_roundup(api_key: str, model: str, club_name: str, items: list)
 
 [{club_name} 관련 최신 루머]
 {lines}"""
-    return call_gemini(api_key, model, prompt, False)
+    return call_gemini(api_key, mode, prompt, False)
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_gdrive_logos(folder_url: str) -> dict:
@@ -564,7 +588,7 @@ except Exception: default_key = ""
 with st.sidebar:
     st.header("🤖 AI 원문 분석 설정")
     gemini_key = st.text_input("🔑 Gemini API 키", value=default_key, type="password")
-    ai_model = st.selectbox("⚡ 기본 AI 모델 (혼잡 시 자동 전환)", ["gemini-2.5-flash", "gemini-2.5-flash-lite"], index=0)
+    ai_mode = st.selectbox("⚡ AI 모델 우선순위", ["기본 lite 우선 (한도 넉넉)", "일반 flash 우선"], index=0)
     st.divider()
     strict_mode = st.toggle("🎯 엄격한 선수 이적 필터", value=True)
     gdrive_url = st.text_input("📁 구글 드라이브 로고 폴더 URL", value=DEFAULT_GDRIVE_FOLDER)
@@ -604,13 +628,13 @@ with st.sidebar:
     search_query = st.text_input("🔍 선수 / 구단 / 기자 검색", value=st.session_state["quick_club"])
     max_items = st.slider("표시할 최대 기사 수", 10, 100, 35, step=5)
     if st.button("🔄 새로고침 (캐시 초기화)", type="primary", use_container_width=True):
-        fetch_all.clear(); load_gdrive_logos.clear(); get_logo_bytes.clear()
+        fetch_all.clear(); load_gdrive_logos.clear(); get_logo_bytes.clear(); get_available_models.clear()
         st.session_state["ko_cache"] = {}
         if auto_refresh: st.session_state["next_refresh_ts"] = time.time() + 600
         st.rerun()
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V7.3")
-st.caption("1티어 기자 속보 + 25개 언론사 · 블로그 요약 원고 · 카운트다운 자동갱신 · 확정/임박 필터 · 포스팅 대기함")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V7.4")
+st.caption("1티어 기자 속보 + 25개 언론사 · 기본 lite 자동선택 · 블로그 요약 원고 · 카운트다운 자동갱신 · 포스팅 대기함")
 
 q_clubs = ["전체", "아스널", "맨시티", "맨유", "리버풀", "첼시", "토트넘", "레알마드리드", "바르셀로나", "바이에른뮌헨"]
 q_cols = st.columns(len(q_clubs))
@@ -670,7 +694,7 @@ with c_b1:
             if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
             else:
                 with st.spinner("1분 브리핑 작성 중..."):
-                    b_txt, _, b_err = generate_briefing(gemini_key, ai_model, all_enriched)
+                    b_txt, _, b_err = generate_briefing(gemini_key, ai_mode, all_enriched)
                     if b_txt: st.code(b_txt, language=None)
                     else: st.error(f"생성 실패: {b_err}")
 with c_b2:
@@ -681,7 +705,7 @@ with c_b2:
             if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
             else:
                 with st.spinner(f"{target_club} 최신 루머 종합 중..."):
-                    c_txt, _, c_err = generate_club_roundup(gemini_key, ai_model, target_club, all_enriched)
+                    c_txt, _, c_err = generate_club_roundup(gemini_key, ai_mode, target_club, all_enriched)
                     if c_txt: st.code(c_txt, language=None)
                     else: st.error(f"생성 실패: {c_err}")
 
@@ -739,7 +763,7 @@ def render_list(items: list, prefix: str):
                         else:
                             with st.spinner("블로그 요약 원고 작성 중..."):
                                 body = fetch_article_body(item["link"], item["summary_rss"])
-                                b_res, _, b_err = generate_blog_post(gemini_key, ai_model, item, body)
+                                b_res, _, b_err = generate_blog_post(gemini_key, ai_mode, item, body)
                                 if b_res: st.session_state["blog_posts"][rk] = b_res
                                 else: st.error(f"블로그 작성 실패 ({b_err})")
                     if rk in st.session_state["blog_posts"]:
@@ -753,7 +777,7 @@ def render_list(items: list, prefix: str):
                         else:
                             with st.spinner("원문 본문 분석 중..."):
                                 body = fetch_article_body(item["link"], item["summary_rss"])
-                                ai_res, err = analyze_article(gemini_key, ai_model, item, body)
+                                ai_res, err = analyze_article(gemini_key, ai_mode, item, body)
                                 if ai_res: st.session_state["ai_reports"][rk] = ai_res
                                 else: st.error(f"AI 분석 실패 ({err})")
                     ai_data = st.session_state["ai_reports"].get(rk)
