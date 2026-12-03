@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V8.1", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V8.2", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 DEFAULT_GSHEET_WEBHOOK = "https://script.google.com/macros/s/AKfycbxzhNx1tPk9VwMvYO0kt-0SiOYPULcaScyba8IRjgsd9z2nQlveNxXvtme79xcfE2-ZQQ/exec"
@@ -21,6 +21,7 @@ KST = timezone(timedelta(hours=9))
 TIME_FILTERS = {"전체": None, "1시간 이내": 1, "3시간 이내": 3, "6시간 이내": 6, "12시간 이내": 12, "24시간 이내": 24}
 STAGE_FILTERS = ["전체", "🔥 확정 + 임박", "확정 / 오피셜", "협상 임박", "오퍼 / 협상", "재계약 논의", "관심 / 링크"]
 FEE_FILTERS = ["전체", "💰 금액 공개(빅딜)", "🆓 FA (무료)", "🔄 임대 (Loan)"]
+STAGE_RANK = {"관심 / 링크": 1, "재계약 논의": 2, "오퍼 / 협상": 3, "협상 임박": 4, "확정 / 오피셜": 5}
 
 st.markdown("""
 <style>
@@ -28,6 +29,7 @@ st.markdown("""
 .kpi-card { background: rgba(128,128,128,0.08); border: 1px solid rgba(128,128,128,0.18); border-radius: 12px; padding: 12px; text-align: center; }
 .kpi-label { font-size: 0.84rem; opacity: 0.75; margin-bottom: 4px; }
 .kpi-value { font-size: 1.55rem; font-weight: 800; }
+.persist-box { background: rgba(56,189,248,0.08); border: 1px solid rgba(56,189,248,0.35); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
 .rumor-header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 0.84rem; }
 .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-weight: 700; font-size: 0.78rem; }
 .badge-t1 { background: rgba(16,185,129,0.16); color: #10b981; border: 1px solid rgba(16,185,129,0.4); }
@@ -38,6 +40,7 @@ st.markdown("""
 .badge-journo { background: rgba(168,85,247,0.18); color: #c084fc; border-radius: 6px; padding: 2px 8px; font-weight: 700; }
 .badge-stage { background: rgba(6,182,212,0.15); color: #06b6d4; border-radius: 6px; padding: 2px 8px; font-weight: 700; }
 .badge-hot { background: rgba(249,115,22,0.18); color: #fb923c; border: 1px solid rgba(249,115,22,0.45); border-radius: 6px; padding: 2px 8px; font-weight: 800; }
+.badge-up { background: rgba(236,72,153,0.18); color: #f472b6; border: 1px solid rgba(236,72,153,0.45); border-radius: 6px; padding: 2px 8px; font-weight: 800; }
 .rumor-title { font-size: 1.1rem; font-weight: 700; margin: 4px 0 6px 0; line-height: 1.45; }
 .rumor-meta { font-size: 0.82rem; opacity: 0.75; }
 .tier-bar-1 { border-left: 5px solid #10b981; padding-left: 14px; }
@@ -56,8 +59,7 @@ def s_esc(val, default="") -> str:
 
 def s_list(val) -> list:
     if isinstance(val, list): return [str(x) for x in val if x is not None and str(x).strip()]
-    if val: return [str(val)]
-    return []
+    return [str(val)] if val else []
 
 FEEDS = {
     "🎙️ 로마노 속보 (Romano)": {"url": "https://news.google.com/rss/search?q=%22Fabrizio+Romano%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "파브리지오 로마노"},
@@ -233,14 +235,15 @@ TOPIC_STOPWORDS = {
     "star", "player", "striker", "midfielder", "defender", "winger", "keeper", "forward",
     "with", "from", "into", "over", "after", "amid", "back", "could", "would", "will", "make",
     "join", "leave", "exit", "stay", "still", "next", "season", "first", "more", "than", "that",
-    "this", "have", "been", "they", "their", "about", "what", "when", "where", "which",
+    "this", "have", "been", "they", "their", "about", "what", "when", "where", "which", "future",
     "romano", "fabrizio", "ornstein", "david", "plettenberg", "florian", "marzio", "moretto",
     "united", "city", "real", "madrid", "arsenal", "chelsea", "liverpool", "tottenham", "spurs",
     "manchester", "bayern", "munich", "barcelona", "milan", "inter", "juventus", "napoli",
     "paris", "saint", "germain", "newcastle", "aston", "villa", "west", "brighton", "everton",
     "fulham", "crystal", "palace", "brentford", "wolves", "nottingham", "forest", "bournemouth",
     "atletico", "dortmund", "leverkusen", "leipzig", "roma", "lazio", "atalanta", "sporting",
-    "benfica", "porto", "ajax", "feyenoord", "celtic", "rangers", "fenerbahce", "galatasaray"
+    "benfica", "porto", "ajax", "feyenoord", "celtic", "rangers", "fenerbahce", "galatasaray",
+    "euros", "million", "pound", "pounds", "ready", "plan", "plans", "open", "push", "eyes"
 }
 
 def clean_headline(title_en: str) -> str:
@@ -249,9 +252,16 @@ def clean_headline(title_en: str) -> str:
     return t.strip()
 
 def extract_topic_tokens(title_en: str) -> set:
-    cleaned = clean_headline(title_en).lower()
-    words = re.findall(r"[a-z]{4,}", cleaned)
-    return {w for w in words if w not in TOPIC_STOPWORDS}
+    return {w for w in re.findall(r"[a-z]{4,}", clean_headline(title_en).lower()) if w not in TOPIC_STOPWORDS}
+
+def parse_sheet_dt(s: str):
+    m = re.search(r"(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?", s or "")
+    if not m: return None
+    try:
+        t_part = m.group(2) or "00:00"
+        return datetime.strptime(f"{m.group(1)} {t_part}", "%Y-%m-%d %H:%M").replace(tzinfo=KST)
+    except Exception:
+        return None
 
 def is_valid_webhook(url: str) -> bool:
     return bool(url and "script.google.com/macros/s/" in url and url.strip().endswith("/exec"))
@@ -357,6 +367,20 @@ JSON 키(모든 값은 빈 문자열이나 문자열로 채우세요):
         return res, err
     return None, err or "AI 응답 형식 오류 (다시 시도해 주세요)"
 
+def generate_timeline_blog(api_key: str, mode: str, keyword: str, records: list):
+    lines = "\n".join([f"- [{r['date_str']} | {r['tier']} | {r['source']} | {r['stage']}] {r['title_ko']}" for r in records[:25]])
+    prompt = f"""유럽 축구 전문 블로거로서 '{keyword}' 관련 누적 이적설 기록을 날짜순 타임라인으로 요약해 단일 JSON 객체({{...}})로만 응답하세요.
+[누적 보도 기록]
+{lines}
+JSON 키:
+{{"title_1":"블로그 제목 추천 1","title_2":"블로그 제목 추천 2","summary":"이적설 흐름 2줄 요약","rows":[{{"date":"MM/DD","source":"언론사(Tier)","stage":"단계","detail":"핵심 내용 1줄"}}],"conclusion":"향후 전망 및 관전 포인트 2문장","hashtags":"#해외축구 #이적시장 #{keyword} 등 6개"}}"""
+    res, used, err = call_gemini(api_key, mode, prompt, True)
+    if isinstance(res, list) and res and isinstance(res[0], dict): res = res[0]
+    if isinstance(res, dict):
+        res["_used_model"] = used
+        return res, err
+    return None, err or "타임라인 생성 실패"
+
 def generate_briefing(api_key: str, mode: str, items: list):
     top = [x for x in items if x["tier"] in (1, 2)][:10]
     lines = "\n".join([f"- [Tier {x['tier']}/{x['source']}] {x['title_ko']}" for x in top])
@@ -448,6 +472,13 @@ def detect_clubs(title_en: str, title_ko: str, glogos: dict):
                 found[gk] = (999, fid, None)
     ordered = sorted(found.items(), key=lambda kv: kv[1][0])
     return [(k, v[1], v[2]) for k, v in ordered]
+
+def detect_clubs_simple(title_en: str, club_col: str = "") -> set:
+    res = {c.strip() for c in (club_col or "").split(",") if c.strip()}
+    cleaned = clean_headline(title_en).lower()
+    for k, (kr, _, _) in CLUB_DB.items():
+        if re.search(rf"\b{re.escape(k)}\b", cleaned): res.add(kr)
+    return res
 
 def translate_one(text: str) -> str:
     try:
@@ -552,20 +583,58 @@ def build_cafe_post(item: dict, ai: dict = None) -> str:
         return f"[{stg_v}] {p_name} ({f_club} ➔ {t_club})\n📌 {head}\n\n- 신뢰도: {tm['short']} ({item['source']})\n- 이적료/조건: {fee_v}\n- 핵심 요약:\n{pts}\n\n💡 관전 포인트: {cmt}\n🔗 원문: {item['link']}\n\n{tags}"
     return f"[{item['stage']}] {item['title_ko']}\n- 신뢰도: {tm['short']} ({item['source']})\n- 원문: {item['link']}"
 
+def render_timeline_blog_table(keyword: str, data: dict):
+    rows = data.get("rows", []) if isinstance(data.get("rows"), list) else []
+    trs = "".join([
+        f"<tr><td style='padding:7px 9px;border:1px solid #cbd5e1;white-space:nowrap;'>{s_esc(r.get('date'))}</td>"
+        f"<td style='padding:7px 9px;border:1px solid #cbd5e1;'>{s_esc(r.get('source'))}</td>"
+        f"<td style='padding:7px 9px;border:1px solid #cbd5e1;font-weight:700;'>{s_esc(r.get('stage'))}</td>"
+        f"<td style='padding:7px 9px;border:1px solid #cbd5e1;'>{s_esc(r.get('detail'))}</td></tr>"
+        for r in rows if isinstance(r, dict)
+    ])
+    components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+    <style>
+      body{{margin:0;padding:4px;background:transparent;font-family:-apple-system,BlinkMacSystemFont,"Malgun Gothic",sans-serif;}}
+      .wrap{{background:#ffffff;color:#1e293b;border-radius:12px;padding:18px;border:1px solid #cbd5e1;}}
+      .btn{{margin-top:10px;background:#2563eb;color:#fff;border:none;border-radius:8px;padding:9px 16px;font-size:13px;font-weight:800;cursor:pointer;}}
+      .msg{{margin-left:10px;font-size:12px;color:#10b981;font-weight:700;}}
+    </style></head><body>
+      <div id="tl-blog" class="wrap">
+        <p style="font-size:13px;color:#64748b;margin:0 0 8px 0;">📌 <b>제목 1:</b> {s_esc(data.get('title_1'))}<br>📌 <b>제목 2:</b> {s_esc(data.get('title_2'))}</p>
+        <p style="font-size:13.5px;margin:0 0 12px 0;line-height:1.5;">{s_esc(data.get('summary'))}</p>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;margin:8px 0 14px 0;border:1px solid #cbd5e1;">
+          <thead><tr style="background:#f1f5f9;"><th style="padding:8px;border:1px solid #cbd5e1;">보도일</th><th style="padding:8px;border:1px solid #cbd5e1;">언론사(Tier)</th><th style="padding:8px;border:1px solid #cbd5e1;">단계</th><th style="padding:8px;border:1px solid #cbd5e1;">핵심 보도 내용</th></tr></thead>
+          <tbody>{trs}</tbody>
+        </table>
+        <p style="font-size:13.5px;background:#f8fafc;padding:10px 12px;border-left:4px solid #2563eb;margin:0 0 10px 0;">💡 <b>전망 & 포인트:</b> {s_esc(data.get('conclusion'))}</p>
+        <p style="font-size:12px;color:#64748b;margin:0;">{s_esc(data.get('hashtags'))}</p>
+      </div>
+      <div><button class="btn" onclick="copyTl()">📋 블로그에 타임라인 표 그대로 복사</button><span id="tl-msg" class="msg"></span></div>
+      <script>
+        async function copyTl() {{
+          const el = document.getElementById('tl-blog');
+          try {{
+            await navigator.clipboard.write([new ClipboardItem({{'text/html': new Blob([el.innerHTML],{{type:'text/html'}}),'text/plain': new Blob([el.innerText],{{type:'text/plain'}})}})]);
+            document.getElementById('tl-msg').innerText = '✅ 복사 완료! 블로그 에디터에 Ctrl+V 하세요.';
+          }} catch(e) {{
+            const r = document.createRange(); r.selectNode(el); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+            document.execCommand('copy'); s.removeAllRanges();
+            document.getElementById('tl-msg').innerText = '✅ 복사 완료! 블로그 에디터에 Ctrl+V 하세요.';
+          }}
+        }}
+      </script>
+    </body></html>""", height=460, scrolling=True)
+
 def render_blog_table(item: dict, ai: dict, card_idx: str):
     tm = TIER_META[item["tier"]]
-    p_name = s_str(ai.get("player_name"), "선수명")
-    age_pos = s_str(ai.get("age_pos"), "포지션 미상")
+    p_name, age_pos = s_str(ai.get("player_name"), "선수명"), s_str(ai.get("age_pos"), "포지션 미상")
     f_club, t_club = s_str(ai.get("from_club"), "원소속팀"), s_str(ai.get("to_club"), "영입구단")
     fee_v, stg_v = s_str(ai.get("fee"), item["fee"]), s_str(ai.get("stage"), item["stage"])
-    head1 = s_str(ai.get("headline_ko"), item["title_ko"])
-    head2 = s_str(ai.get("title_alt"), f"[{stg_v}] {p_name}, {t_club} 이적설 핵심 정리")
-    pts = s_list(ai.get("summary_points"))
+    head1, head2 = s_str(ai.get("headline_ko"), item["title_ko"]), s_str(ai.get("title_alt"), f"[{stg_v}] {p_name}, {t_club} 이적설 핵심 정리")
+    pts_li = "".join([f"<li style='margin-bottom:4px;'>{s_esc(p)}</li>" for p in s_list(ai.get("summary_points"))])
     cmt = s_str(ai.get("scout_comment"), tm["comment"])
     tags = s_str(ai.get("hashtags"), f"#해외축구 #이적시장 #{p_name.replace(' ','')} #{t_club.replace(' ','')}")
     j_str = item["journalist"]["name"] if item.get("journalist") else "현지 취재진"
-
-    pts_li = "".join([f"<li style='margin-bottom:4px;'>{s_esc(p)}</li>" for p in pts])
     bid = f"bt-{card_idx}"
     components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
     <style>
@@ -590,21 +659,15 @@ def render_blog_table(item: dict, ai: dict, card_idx: str):
         <p style="font-size:13.5px;background:#f8fafc;padding:10px 12px;border-left:4px solid {tm['color']};margin:0 0 10px 0;">💡 <b>관전 포인트:</b> {s_esc(cmt)}</p>
         <p style="font-size:12px;color:#64748b;margin:0;">🔗 원문 출처: {s_esc(item['link'])}<br>{s_esc(tags)}</p>
       </div>
-      <div>
-        <button class="btn" onclick="copyBlogTable()">📋 네이버 블로그·티스토리에 표 그대로 복사</button>
-        <span id="msg-{bid}" class="msg"></span>
-      </div>
+      <div><button class="btn" onclick="copyBlogTable()">📋 네이버 블로그·티스토리에 표 그대로 복사</button><span id="msg-{bid}" class="msg"></span></div>
       <script>
         async function copyBlogTable() {{
           const el = document.getElementById('{bid}');
           try {{
-            const htmlBlob = new Blob([el.innerHTML], {{ type: 'text/html' }});
-            const textBlob = new Blob([el.innerText], {{ type: 'text/plain' }});
-            await navigator.clipboard.write([new ClipboardItem({{ 'text/html': htmlBlob, 'text/plain': textBlob }})]);
+            await navigator.clipboard.write([new ClipboardItem({{'text/html': new Blob([el.innerHTML],{{type:'text/html'}}),'text/plain': new Blob([el.innerText],{{type:'text/plain'}})}})]);
             document.getElementById('msg-{bid}').innerText = '✅ 복사 완료! 블로그 에디터에 Ctrl+V 하세요.';
           }} catch (e) {{
-            const r = document.createRange(); r.selectNode(el);
-            const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+            const r = document.createRange(); r.selectNode(el); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
             document.execCommand('copy'); s.removeAllRanges();
             document.getElementById('msg-{bid}').innerText = '✅ 복사 완료! 블로그 에디터에 Ctrl+V 하세요.';
           }}
@@ -711,15 +774,13 @@ def render_blog_thumb(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: d
           <span class="tag">TIER {item['tier']} · {s_esc(item['stage'])}</span>
           <div style="display:flex;align-items:center;gap:12px;">{logos_html}</div>
         </div>
-        <div>
-          <div class="ttl">{s_esc(title_main)}</div>
-          <div class="sub">{s_esc(sub_main)}</div>
-        </div>
+        <div><div class="ttl">{s_esc(title_main)}</div><div class="sub">{s_esc(sub_main)}</div></div>
       </div>
       <button class="btn" onclick="html2canvas(document.getElementById('{tid}'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='blog_thumb_{card_idx}.png';a.href=c.toDataURL();a.click();}})">🖼️ 블로그 대표 썸네일 PNG 저장</button>
     </body></html>""", height=395, scrolling=False)
 
 st.session_state.setdefault("ai_reports", {})
+st.session_state.setdefault("timeline_blogs", {})
 st.session_state.setdefault("bookmarks", {})
 st.session_state.setdefault("quick_club", "")
 st.session_state.setdefault("time_filter", "전체")
@@ -768,7 +829,7 @@ with st.sidebar:
     st.session_state["time_filter"] = time_filter
     stage_filter = st.selectbox("📌 진행 단계 필터", STAGE_FILTERS, index=0)
     fee_filter = st.selectbox("💰 이적 조건 필터", FEE_FILTERS, index=0)
-    search_query = st.text_input("🔍 선수 / 구단 / 기자 검색", value=st.session_state["quick_club"])
+    search_query = st.text_input("🔍 선수 / 구단 / 기자 통합 검색 (과거 기록 포함)", value=st.session_state["quick_club"])
     max_items = st.slider("표시할 최대 기사 수", 10, 100, 40, step=5)
     if st.button("🔄 새로고침 (캐시 초기화)", type="primary", use_container_width=True):
         fetch_all.clear(); load_gdrive_logos.clear(); get_logo_bytes.clear(); get_available_models.clear(); gsheet_load.clear()
@@ -777,6 +838,7 @@ with st.sidebar:
         st.rerun()
 
 gs_data = gsheet_load(gsheet_url) if is_valid_webhook(gsheet_url) else {"rumors": [], "bookmarks": []}
+gs_rumors = gs_data.get("rumors", [])
 if is_valid_webhook(gsheet_url) and not st.session_state.get("_bm_synced"):
     for b in gs_data.get("bookmarks", []):
         if b.get("링크") and b["링크"] not in st.session_state["bookmarks"]:
@@ -789,8 +851,20 @@ if is_valid_webhook(gsheet_url) and not st.session_state.get("_bm_synced"):
             }
     st.session_state["_bm_synced"] = True
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V8.1")
-st.caption("구글 시트 영구 DB · 42개 언론사/기자 · 정밀 구단/이슈 동시 보도 매칭 · 블로그 표 요약")
+# 과거 시트 기록 인덱싱 (단계 급진전 감지용)
+hist_index = []
+for hr in gs_rumors:
+    h_stg = hr.get("진행단계", "관심 / 링크")
+    hist_index.append({
+        "link": hr.get("링크", ""), "stage": h_stg, "rank": STAGE_RANK.get(h_stg, 1),
+        "clubs": detect_clubs_simple(hr.get("영문제목", ""), hr.get("구단", "")),
+        "tokens": extract_topic_tokens(hr.get("영문제목", "")),
+        "dt": parse_sheet_dt(hr.get("보도시각", "") or hr.get("저장시각", "")),
+        "raw": hr,
+    })
+
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V8.2")
+st.caption("통합 검색·루머 지속성 분석 · 핫 타깃 랭킹 · 단계 급진전 감지 · 타임라인 블로그 표 생성")
 
 q_clubs = ["전체", "아스널", "맨시티", "맨유", "리버풀", "첼시", "토트넘", "레알마드리드", "바르셀로나", "바이에른뮌헨"]
 q_cols = st.columns(len(q_clubs))
@@ -831,8 +905,7 @@ for item in raw:
     t_ko = ko_map.get(item["title_en"], item["title_en"])
     clubs = detect_clubs(item["title_en"], t_ko, gdrive_logos)
     c_item = item.copy()
-    c_item["title_ko"] = t_ko
-    c_item["clubs"] = clubs
+    c_item["title_ko"], c_item["clubs"] = t_ko, clubs
     c_item["club_set"] = {c[0] for c in clubs}
     c_item["topic_tokens"] = extract_topic_tokens(item["title_en"])
     for c in clubs: club_counter[c[0]] += 1
@@ -841,7 +914,7 @@ for item in raw:
 if is_valid_webhook(gsheet_url) and all_enriched:
     gsheet_save_rumors(gsheet_url, all_enriched)
 
-# 정밀 동시 보도 매칭 (같은 구단 + 동일 핵심 키워드 또는 핵심 키워드 2개 이상 일치)
+# 정밀 동시 보도 매칭 + 단계 급진전(시트 대비) 감지
 processed = []
 for item in all_enriched:
     if search_query:
@@ -852,18 +925,96 @@ for item in all_enriched:
     related = []
     for other in all_enriched:
         if other["link"] == item["link"]: continue
-        shared_tokens = my_tokens & other["topic_tokens"]
-        if len(shared_tokens) >= 2 or (bool(my_clubs & other["club_set"]) and len(shared_tokens) >= 1):
+        shared = my_tokens & other["topic_tokens"]
+        if len(shared) >= 2 or (bool(my_clubs & other["club_set"]) and len(shared) >= 1):
             related.append(other)
     item["related_articles"] = related
     item["hot_cnt"] = (len(related) + 1) if related else 0
     item["hot_club"] = item["clubs"][0][0] if item["clubs"] else "동일 이슈"
+
+    cur_rank = STAGE_RANK.get(item["stage"], 1)
+    stage_up = ""
+    if cur_rank >= 3 and hist_index:
+        prev_matches = []
+        for hi in hist_index:
+            if hi["link"] == item["link"]: continue
+            if hi["dt"] and item["dt"].year > 1970 and hi["dt"] > item["dt"]: continue
+            shared = my_tokens & hi["tokens"]
+            if len(shared) >= 2 or (bool(my_clubs & hi["clubs"]) and len(shared) >= 1):
+                if hi["rank"] < cur_rank: prev_matches.append(hi)
+        if prev_matches:
+            lowest = min(prev_matches, key=lambda x: x["rank"])
+            stage_up = f"{lowest['stage']} ➔ {item['stage']}"
+    item["stage_up"] = stage_up
     processed.append(item)
 
-c_b1, c_b2 = st.columns(2)
+# 통합 검색 시: 루머 지속성(꾸준함) 분석 + 과거 기사 + 타임라인 블로그 표 생성 패널
+if search_query.strip():
+    sq = search_query.strip()
+    sq_low = sq.lower()
+    combined = {}
+    for p in processed:
+        combined[p["link"]] = {
+            "dt": p["dt"] if p["dt"].year > 1970 else None, "date_str": p["published_kst"],
+            "tier": f"Tier {p['tier']}", "source": p["source"], "stage": p["stage"],
+            "title_ko": p["title_ko"], "title_en": p["title_en"], "link": p["link"], "from_sheet": False
+        }
+    for hi in hist_index:
+        hr = hi["raw"]
+        hay = f"{hr.get('한글제목','')} {hr.get('영문제목','')} {hr.get('구단','')} {hr.get('언론사','')} {hr.get('기자','')}".lower()
+        if sq_low in hay and hr.get("링크") and hr["링크"] not in combined:
+            combined[hr["링크"]] = {
+                "dt": hi["dt"], "date_str": hr.get("보도시각", "") or hr.get("저장시각", ""),
+                "tier": hr.get("티어", "Tier 2"), "source": hr.get("언론사", ""), "stage": hr.get("진행단계", "관심 / 링크"),
+                "title_ko": hr.get("한글제목", ""), "title_en": hr.get("영문제목", ""), "link": hr["링크"], "from_sheet": True
+            }
+    all_matched = list(combined.values())
+    all_matched.sort(key=lambda x: x["dt"] or datetime(1970, 1, 1, tzinfo=KST), reverse=True)
+    valid_dts = [x["dt"] for x in all_matched if x["dt"] is not None]
+    if valid_dts:
+        first_dt, last_dt = min(valid_dts), max(valid_dts)
+        span_days = max(1, (last_dt - first_dt).days + 1)
+        span_txt = f"{first_dt.strftime('%m/%d')} ~ {last_dt.strftime('%m/%d')} ({span_days}일간 지속)"
+    else:
+        span_txt = "날짜 정보 없음"
+    tc = Counter(x["tier"] for x in all_matched)
+    sc = Counter(x["stage"] for x in all_matched)
+    stage_order = ["관심 / 링크", "재계약 논의", "오퍼 / 협상", "협상 임박", "확정 / 오피셜"]
+    flow_txt = " ➔ ".join([f"{s}({sc[s]}건)" for s in stage_order if sc[s] > 0]) or "기록 없음"
+
+    st.markdown(
+        f'<div class="persist-box">'
+        f'<div style="font-size:1.05rem;font-weight:800;margin-bottom:6px;">📈 \'{s_esc(sq)}\' 루머 지속성 & 과거 기록 분석 (실시간 + 구글 시트 통합)</div>'
+        f'<div style="font-size:0.9rem;line-height:1.65;">'
+        f'• <b>총 누적 보도:</b> {len(all_matched)}건 &nbsp;|&nbsp; <b>지속 기간:</b> {span_txt}<br>'
+        f'• <b>공신력 분포:</b> 🟢 Tier 1 ({tc["Tier 1"]}건) · 🟡 Tier 2 ({tc["Tier 2"]}건) · 🔴 Tier 3 ({tc["Tier 3"]}건)<br>'
+        f'• <b>진행 단계 흐름:</b> {s_esc(flow_txt)}</div></div>', unsafe_allow_html=True
+    )
+    pc1, pc2 = st.columns([1.4, 2.6])
+    with pc1:
+        if st.button(f"📅 '{sq}' 타임라인 블로그 표 생성 (AI)", type="primary", use_container_width=True):
+            if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
+            elif not all_matched: st.warning("분석할 누적 기사가 없습니다.")
+            else:
+                with st.spinner(f"'{sq}' 과거 보도 타임라인 정리 중..."):
+                    tl_res, tl_err = generate_timeline_blog(gemini_key, ai_mode, sq, all_matched)
+                    if tl_res: st.session_state["timeline_blogs"][sq] = tl_res
+                    else: st.error(f"생성 실패: {tl_err}")
+    with pc2:
+        past_only = [x for x in all_matched if x["from_sheet"]]
+        with st.expander(f"📚 구글 시트에 저장된 '{sq}' 과거 기사 보기 ({len(past_only)}건)"):
+            if not past_only:
+                st.caption("현재 화면에 표시된 기사 외에 추가 과거 기록이 없습니다.")
+            for pr in past_only[:60]:
+                st.markdown(f"- **`{pr['date_str']}`** | **{pr['tier']}** | `{pr['stage']}` | `{pr['source']}` — [{pr['title_ko']}]({pr['link']})")
+    if sq in st.session_state["timeline_blogs"]:
+        render_timeline_blog_table(sq, st.session_state["timeline_blogs"][sq])
+
+# 상단 도구 3열: 1분 브리핑 / 구단 총정리 / 핫 타깃 랭킹
+c_b1, c_b2, c_b3 = st.columns(3)
 with c_b1:
-    with st.expander("🗞️ 오늘의 유럽 이적시장 1분 브리핑"):
-        if st.button("✨ Tier 1~2 핵심 소식 1분 브리핑 생성", type="primary", use_container_width=True):
+    with st.expander("🗞️ 오늘의 이적시장 1분 브리핑"):
+        if st.button("✨ Tier 1~2 핵심 1분 브리핑 생성", type="primary", use_container_width=True):
             if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
             else:
                 with st.spinner("1분 브리핑 작성 중..."):
@@ -874,17 +1025,39 @@ with c_b2:
     with st.expander("🏟️ 구단 전용 이적 동향 총정리"):
         avail_clubs = [c for c, _ in club_counter.most_common()] or q_clubs[1:]
         target_club = st.selectbox("총정리할 구단 선택", avail_clubs, label_visibility="collapsed")
-        if st.button(f"✨ '{target_club}' 이적 동향 총정리 생성", type="primary", use_container_width=True):
+        if st.button(f"✨ '{target_club}' 총정리 생성", type="primary", use_container_width=True):
             if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
             else:
                 with st.spinner(f"{target_club} 최신 루머 종합 중..."):
                     c_txt, _, c_err = generate_club_roundup(gemini_key, ai_mode, target_club, all_enriched)
                     if c_txt: st.code(c_txt, language=None)
                     else: st.error(f"생성 실패: {c_err}")
+with c_b3:
+    with st.expander("🔥 최근 7일·30일 핫 타깃 랭킹"):
+        if not hist_index:
+            st.caption("구글 시트에 기록이 쌓이면 핫 타깃 TOP 10이 자동 집계됩니다.")
+        else:
+            period = st.radio("집계 기간", ["최근 7일", "최근 30일", "전체 누적"], horizontal=True, label_visibility="collapsed")
+            cutoff = datetime.now(KST) - timedelta(days=7 if period == "최근 7일" else (30 if period == "최근 30일" else 3650))
+            hc_club, hc_tok = Counter(), Counter()
+            for hi in hist_index:
+                if hi["dt"] and hi["dt"] < cutoff: continue
+                for c in hi["clubs"]: hc_club[c] += 1
+                for tk in hi["tokens"]: hc_tok[tk] += 1
+            st.caption("🏟️ 최다 언급 구단 TOP 5 (클릭 시 검색)")
+            top_c = hc_club.most_common(5)
+            if top_c:
+                cols_hc = st.columns(len(top_c))
+                for idx_c, (cn, cnt_c) in enumerate(top_c):
+                    if cols_hc[idx_c].button(f"{cn}({cnt_c})", key=f"hc_{period}_{cn}", use_container_width=True):
+                        st.session_state["quick_club"] = cn; st.rerun()
+            st.caption("🎯 반복 언급 선수/이슈 키워드 TOP 8")
+            top_t = hc_tok.most_common(8)
+            if top_t:
+                st.markdown(" · ".join([f"`{w.capitalize()} ({n}건)`" for w, n in top_t]))
 
 t1, t2, t3 = sum(x["tier"]==1 for x in processed), sum(x["tier"]==2 for x in processed), sum(x["tier"]==3 for x in processed)
-bm_cnt = len(st.session_state["bookmarks"])
-hist_cnt = len(gs_data.get("rumors", []))
+bm_cnt, hist_cnt = len(st.session_state["bookmarks"]), len(gs_rumors)
 k1, k2, k3, k4 = st.columns(4)
 k1.markdown(f'<div class="kpi-card"><div class="kpi-label">선별된 루머 ({st.session_state["time_filter"]})</div><div class="kpi-value">{len(processed)}건</div></div>', unsafe_allow_html=True)
 k2.markdown(f'<div class="kpi-card"><div class="kpi-label">🟢 Tier 1 (최상위)</div><div class="kpi-value" style="color:#10b981;">{t1}건</div></div>', unsafe_allow_html=True)
@@ -931,10 +1104,11 @@ def render_list(items: list, prefix: str):
                 c_html = "".join([f'<span class="badge-club">#{s_esc(c[0])}</span>' for c in item.get("clubs", [])])
                 j_html = f'<span class="badge-journo">🎙️ {s_esc(item["journalist"]["name"])}</span>' if item.get("journalist") else ""
                 h_html = f'<span class="badge-hot">🔥 {s_esc(item.get("hot_club",""))} 관련 {item.get("hot_cnt",0)}건 동시 보도</span>' if item.get("hot_cnt", 0) >= 2 else ""
+                up_html = f'<span class="badge-up">⬆️ 단계 급진전 ({s_esc(item["stage_up"])})</span>' if item.get("stage_up") else ""
                 st.markdown(
                     f'<div class="tier-bar-{item["tier"]}"><div class="rumor-header">'
                     f'<span class="badge {tm["css"]}">{tm["badge"]}</span><span class="badge-stage">{s_esc(item["stage"])}</span>'
-                    f'{h_html}<span class="badge-src">{s_esc(item["source"])}</span>{c_html}{j_html}</div>'
+                    f'{up_html}{h_html}<span class="badge-src">{s_esc(item["source"])}</span>{c_html}{j_html}</div>'
                     f'<div class="rumor-title">{s_esc(item["title_ko"])}</div>'
                     f'<div class="rumor-meta">🌐 {s_esc(item["title_en"])} &nbsp;|&nbsp; 💰 {s_esc(item["fee"])} &nbsp;|&nbsp; 🕒 {s_esc(item["rel_time"])} &nbsp;|&nbsp; '
                     f'<a href="{s_esc(item["link"])}" target="_blank">원문 보기 ↗</a></div></div>', unsafe_allow_html=True
@@ -984,7 +1158,7 @@ with tab_hist:
         st.info("사이드바 또는 Streamlit Secrets에 구글 시트 웹 앱 URL(`/exec`)을 등록하면 과거 루머가 자동으로 쌓이고 여기서 검색할 수 있습니다.")
     else:
         hist_q = st.text_input("🔎 누적 기록에서 선수명 / 구단명 / 언론사 검색 (예: 아스널, 살라, 로마노)", key="hist_search")
-        h_rows = gs_data.get("rumors", [])
+        h_rows = gs_rumors
         if hist_q:
             hq = hist_q.lower()
             h_rows = [r for r in h_rows if hq in f"{r.get('한글제목','')} {r.get('영문제목','')} {r.get('구단','')} {r.get('언론사','')} {r.get('기자','')}".lower()]
