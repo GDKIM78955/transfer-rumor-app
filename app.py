@@ -1,8 +1,9 @@
 import re
 import os
 import io
+import math
 import html
-from collections import deque
+from collections import deque, Counter
 from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone, timedelta
@@ -13,9 +14,53 @@ import feedparser
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V3.1", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V4", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
+
+# =====================================================================
+# 0. 대시보드 커스텀 스타일 (CSS)
+# =====================================================================
+st.markdown("""
+<style>
+    .block-container { padding-top: 1.5rem; padding-bottom: 2rem; }
+    .kpi-card {
+        background: rgba(128, 128, 128, 0.08);
+        border: 1px solid rgba(128, 128, 128, 0.18);
+        border-radius: 12px;
+        padding: 14px 18px;
+        text-align: center;
+    }
+    .kpi-label { font-size: 0.85rem; opacity: 0.75; margin-bottom: 4px; }
+    .kpi-value { font-size: 1.65rem; font-weight: 800; }
+    .rumor-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        margin-bottom: 6px;
+        font-size: 0.85rem;
+    }
+    .badge {
+        display: inline-block;
+        padding: 2px 9px;
+        border-radius: 999px;
+        font-weight: 700;
+        font-size: 0.78rem;
+    }
+    .badge-t1 { background: rgba(16, 185, 129, 0.16); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.4); }
+    .badge-t2 { background: rgba(245, 158, 11, 0.16); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.4); }
+    .badge-t3 { background: rgba(239, 68, 68, 0.16); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.4); }
+    .badge-src { background: rgba(128, 128, 128, 0.14); border-radius: 6px; padding: 2px 8px; font-weight: 600; }
+    .badge-club { background: rgba(59, 130, 246, 0.15); color: #3b82f6; border-radius: 6px; padding: 2px 8px; font-weight: 600; }
+    .badge-journo { background: rgba(168, 85, 247, 0.15); color: #a855f7; border-radius: 6px; padding: 2px 8px; font-weight: 600; }
+    .rumor-title { font-size: 1.15rem; font-weight: 700; margin: 4px 0 6px 0; line-height: 1.4; }
+    .rumor-meta { font-size: 0.82rem; opacity: 0.72; }
+    .tier-bar-1 { border-left: 5px solid #10b981; padding-left: 14px; }
+    .tier-bar-2 { border-left: 5px solid #f59e0b; padding-left: 14px; }
+    .tier-bar-3 { border-left: 5px solid #ef4444; padding-left: 14px; }
+</style>
+""", unsafe_allow_html=True)
 
 # =====================================================================
 # 1. 유럽 주요 축구 언론사 RSS (18곳) + 공신력(Tier)
@@ -88,12 +133,11 @@ JOURNALISTS = {
 }
 
 TIER_META = {
-    1: {"badge": "🟢 Tier 1 (최상위)", "short": "Tier 1 (최상위 공신력)"},
-    2: {"badge": "🟡 Tier 2 (신뢰도 높음)", "short": "Tier 2 (높은 신뢰도)"},
-    3: {"badge": "🔴 Tier 3 (루머 주의)", "short": "Tier 3 (루머·교차검증 필요)"},
+    1: {"badge": "🟢 Tier 1 (최상위)", "short": "Tier 1 (최상위 공신력)", "css": "badge-t1"},
+    2: {"badge": "🟡 Tier 2 (신뢰도 높음)", "short": "Tier 2 (높은 신뢰도)", "css": "badge-t2"},
+    3: {"badge": "🔴 Tier 3 (루머 주의)", "short": "Tier 3 (루머·교차검증 필요)", "css": "badge-t3"},
 }
 
-# 영문 구단명 -> 한글명 (구글 드라이브 파일명 매칭용)
 CLUB_NAMES = {
     "arsenal": "아스널", "chelsea": "첼시", "liverpool": "리버풀",
     "man city": "맨시티", "manchester city": "맨시티",
@@ -131,7 +175,7 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 KST = timezone(timedelta(hours=9))
 
 # =====================================================================
-# 3. 구글 드라이브 로고 로드 + 배경 자동 투명화
+# 3. 구글 드라이브 로고 로드 + 모서리 색상 기반 자동 투명화
 # =====================================================================
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_gdrive_logos(folder_url: str) -> dict:
@@ -154,87 +198,108 @@ def load_gdrive_logos(folder_url: str) -> dict:
                 base_name, ext = os.path.splitext(filename)
                 if ext.lower() in [".png", ".jpg", ".jpeg", ".webp"]:
                     key = base_name.replace(" ", "").lower()
-                    # 원본 PNG 투명도를 유지하는 구글 이미지 엔드포인트 사용
-                    logos[key] = f"https://lh3.googleusercontent.com/d/{file_id}=w200"
+                    logos[key] = file_id
     except Exception:
         pass
     return logos
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def get_transparent_logo_bytes(url: str):
-    """이미지를 받아 외곽 흰색 배경을 투명하게 변환한 PNG 바이트 반환"""
-    try:
-        res = requests.get(url, headers=HEADERS, timeout=8)
-        res.raise_for_status()
-        img = Image.open(io.BytesIO(res.content)).convert("RGBA")
-        w, h = img.size
-        pixels = img.load()
+def get_transparent_logo_bytes(file_id: str):
+    """구글 드라이브 원본 이미지를 받아 배경색을 자동 감지해 투명 PNG로 변환"""
+    urls = [
+        f"https://drive.google.com/uc?export=download&id={file_id}",
+        f"https://lh3.googleusercontent.com/d/{file_id}=s256"
+    ]
+    img = None
+    for url in urls:
+        try:
+            res = requests.get(url, headers=HEADERS, timeout=8)
+            if res.status_code == 200 and "image" in res.headers.get("Content-Type", ""):
+                img = Image.open(io.BytesIO(res.content)).convert("RGBA")
+                break
+        except Exception:
+            continue
 
-        # 모서리(테두리)에서 연결된 흰색/연회색 배경만 투명화 (로고 안쪽 흰색은 보호)
-        def is_bg(r, g, b, a):
-            return a > 0 and r > 235 and g > 235 and b > 235
+    if img is None:
+        return None
 
-        visited = set()
-        queue = deque()
-        for x in range(w):
-            for y in (0, h - 1):
-                if is_bg(*pixels[x, y]):
-                    queue.append((x, y))
-                    visited.add((x, y))
-        for y in range(h):
-            for x in (0, w - 1):
-                if (x, y) not in visited and is_bg(*pixels[x, y]):
-                    queue.append((x, y))
-                    visited.add((x, y))
+    img.thumbnail((160, 160), Image.Resampling.LANCZOS)
+    w, h = img.size
+    pixels = img.load()
 
-        while queue:
-            cx, cy = queue.popleft()
-            pixels[cx, cy] = (255, 255, 255, 0)
-            for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
-                if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in visited:
-                    if is_bg(*pixels[nx, ny]):
-                        visited.add((nx, ny))
-                        queue.append((nx, ny))
-
+    # 4개 모서리 픽셀 확인 (이미 투명 배경이면 그대로 반환)
+    corners = [pixels[0, 0], pixels[w - 1, 0], pixels[0, h - 1], pixels[w - 1, h - 1]]
+    if sum(1 for c in corners if c[3] < 30) >= 3:
         out = io.BytesIO()
         img.save(out, format="PNG")
         return out.getvalue()
-    except Exception:
-        return None
 
-def find_gdrive_logo_url(kr_name: str, gdrive_logos: dict):
+    # 가장 많이 등장하는 모서리 색상을 배경색으로 지정
+    opaque_corners = [(c[0], c[1], c[2]) for c in corners if c[3] >= 30]
+    bg_rgb = Counter(opaque_corners).most_common(1)[0][0]
+
+    def color_dist(p, ref):
+        return math.sqrt((p[0] - ref[0])**2 + (p[1] - ref[1])**2 + (p[2] - ref[2])**2)
+
+    TOLERANCE = 48.0  # 연회색·압축 노이즈까지 깔끔하게 제거
+    visited = set()
+    queue = deque()
+
+    for x in range(w):
+        for y in (0, h - 1):
+            if pixels[x, y][3] > 0 and color_dist(pixels[x, y], bg_rgb) <= TOLERANCE:
+                queue.append((x, y))
+                visited.add((x, y))
+    for y in range(h):
+        for x in (0, w - 1):
+            if (x, y) not in visited and pixels[x, y][3] > 0 and color_dist(pixels[x, y], bg_rgb) <= TOLERANCE:
+                queue.append((x, y))
+                visited.add((x, y))
+
+    while queue:
+        cx, cy = queue.popleft()
+        pixels[cx, cy] = (0, 0, 0, 0)
+        for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+            if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in visited:
+                if pixels[nx, ny][3] > 0 and color_dist(pixels[nx, ny], bg_rgb) <= TOLERANCE:
+                    visited.add((nx, ny))
+                    queue.append((nx, ny))
+
+    # 투명 영역으로 잘라내기 (여백 최소화)
+    bbox = img.getbbox()
+    if bbox:
+        img = img.crop(bbox)
+
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
+
+def find_gdrive_file_id(kr_name: str, gdrive_logos: dict):
     norm = kr_name.replace(" ", "").lower()
     if norm in gdrive_logos:
         return gdrive_logos[norm]
-    for g_key, g_url in gdrive_logos.items():
+    for g_key, f_id in gdrive_logos.items():
         if len(g_key) >= 2 and (g_key in norm or norm in g_key):
-            return g_url
+            return f_id
     return None
 
 def detect_clubs(title_en: str, title_ko: str, gdrive_logos: dict):
-    """영문 제목과 한글 번역 제목 모두에서 구단 및 드라이브 로고 자동 매칭"""
     t_en = title_en.lower()
     t_ko_norm = title_ko.replace(" ", "").lower()
     found = {}
-
-    # 1) 영문 사전 매칭
     for eng_key, kr_name in CLUB_NAMES.items():
         if eng_key in t_en and kr_name not in found:
-            found[kr_name] = find_gdrive_logo_url(kr_name, gdrive_logos)
-
-    # 2) 드라이브 폴더에 있는 한글 파일명으로 직접 매칭
-    for g_key, g_url in gdrive_logos.items():
+            found[kr_name] = find_gdrive_file_id(kr_name, gdrive_logos)
+    for g_key, f_id in gdrive_logos.items():
         if len(g_key) >= 2 and g_key in t_ko_norm:
             if not any(g_key in k.replace(" ", "").lower() for k in found):
-                found[g_key] = g_url
-
+                found[g_key] = f_id
     return list(found.items())
 
 # =====================================================================
-# 4. 안정적인 한글 번역 (고속 API + deep-translator 백업, 병렬 처리)
+# 4. 한글 번역 (고속 API + deep-translator 백업)
 # =====================================================================
 def translate_one(text: str) -> str:
-    # 1차: 구글 번역 고속 엔드포인트
     try:
         res = requests.get(
             "https://translate.googleapis.com/translate_a/single",
@@ -249,36 +314,29 @@ def translate_one(text: str) -> str:
                 return translated.strip()
     except Exception:
         pass
-
-    # 2차: deep-translator 백업
     try:
         translated = GoogleTranslator(source="auto", target="ko").translate(text)
         if translated and translated.strip():
             return translated.strip()
     except Exception:
         pass
-
     return text
 
 def translate_batch_parallel(texts: list) -> dict:
-    """여러 기사 제목을 동시에 번역하고 세션에 저장 (실패 시 캐시 안 함)"""
     if "ko_cache" not in st.session_state:
         st.session_state["ko_cache"] = {}
-
     cache = st.session_state["ko_cache"]
     to_translate = [t for t in texts if t not in cache]
-
     if to_translate:
         with ThreadPoolExecutor(max_workers=8) as executor:
             results = list(executor.map(translate_one, to_translate))
         for orig, ko in zip(to_translate, results):
-            if ko != orig:  # 번역 성공한 경우만 캐시 저장
+            if ko != orig:
                 cache[orig] = ko
-
     return {t: cache.get(t, t) for t in texts}
 
 # =====================================================================
-# 5. RSS 수집
+# 5. RSS 수집 & 시간 포맷
 # =====================================================================
 def is_transfer_news(title: str) -> bool:
     t = title.lower()
@@ -302,6 +360,43 @@ def parse_date(date_str: str):
     except Exception:
         return datetime(1970, 1, 1, tzinfo=KST)
 
+def format_relative_time(dt: datetime) -> str:
+    now = datetime.now(KST)
+    diff = now - dt
+    secs = int(diff.total_seconds())
+    if secs < 0:
+        return "방금 전"
+    if secs < 3600:
+        return f"{max(1, secs // 60)}분 전"
+    if secs < 86400:
+        return f"{secs // 3600}시간 전"
+    return f"{secs // 86400}일 전"
+
+def build_report_text(item: dict) -> str:
+    """블로그·카페 바로 복붙용 보고서 형식 생성"""
+    tier_text = TIER_META[item["tier"]]["short"]
+    clubs_str = ", ".join([c[0] for c in item["clubs"]]) if item["clubs"] else "유럽 축구 이적시장"
+    hashtags = " ".join([f"#{c[0]}" for c in item["clubs"]]) if item["clubs"] else ""
+    journo_line = f"• 담당 기자: {item['journalist']['name']} ({item['journalist']['note']})\n" if item["journalist"] else ""
+
+    return (
+        f"━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"⚽ [해외축구 이적 리포트] {item['title_ko']}\n"
+        f"━━━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"📌 핵심 요약\n"
+        f"• 관련 구단: {clubs_str}\n"
+        f"• 신뢰도 등급: {tier_text}\n"
+        f"• 출처 언론사: {item['source']} ({item['source_note']})\n"
+        f"{journo_line}"
+        f"• 보도 시각: {item['published_kst']}\n\n"
+        f"📰 현지 보도 원문\n"
+        f"\"{item['title_en']}\"\n\n"
+        f"💡 에디터 코멘트\n"
+        f"- (여기에 이적 가능성이나 개인 의견을 한 줄로 덧붙여 보세요.)\n\n"
+        f"🔗 원문 기사 보기: {item['link']}\n\n"
+        f"#해외축구 #이적시장 #이적루머 {hashtags}".strip()
+    )
+
 def fetch_single_feed(source_name: str, meta: dict):
     items = []
     try:
@@ -323,6 +418,7 @@ def fetch_single_feed(source_name: str, meta: dict):
                     "tier": final_tier,
                     "title_en": title,
                     "published_kst": dt.strftime("%Y-%m-%d %H:%M (KST)"),
+                    "rel_time": format_relative_time(dt),
                     "dt": dt,
                     "link": entry.get("link", ""),
                 })
@@ -341,24 +437,17 @@ def fetch_all_rumors(selected_sources):
     return all_results
 
 # =====================================================================
-# 6. 사이드바 & 메인 화면
+# 6. 사이드바
 # =====================================================================
 with st.sidebar:
-    st.header("⚙️ 필터 및 설정")
+    st.header("⚙️ 대시보드 설정")
 
     gdrive_url = st.text_input("📁 구글 드라이브 로고 폴더 URL", value=DEFAULT_GDRIVE_FOLDER)
     gdrive_logos = load_gdrive_logos(gdrive_url)
     if gdrive_logos:
-        st.success(f"드라이브 로고 {len(gdrive_logos)}개 연동 (배경 자동 투명화)")
+        st.success(f"드라이브 로고 {len(gdrive_logos)}개 연동 (배경 투명화 적용)")
     else:
         st.warning("드라이브 로고 미감지 (폴더 공유를 '링크 있는 모든 사용자'로 설정해 주세요)")
-
-    selected_tiers = st.multiselect(
-        "🏅 신뢰도(Tier) 필터",
-        options=[1, 2, 3],
-        default=[1, 2, 3],
-        format_func=lambda t: TIER_META[t]["badge"]
-    )
 
     selected_sources = st.multiselect(
         "📰 언론사 선택 (18곳)",
@@ -367,7 +456,7 @@ with st.sidebar:
     )
 
     auto_translate = st.toggle("한글 자동 번역 켜기", value=True)
-    search_query = st.text_input("🔍 선수명 / 구단 / 기자 검색", placeholder="예: Ornstein, 아스널, Salah")
+    search_query = st.text_input("🔍 선수 / 구단 / 기자 검색", placeholder="예: Ornstein, 아스널, Salah")
     max_items = st.slider("표시할 최대 기사 수", 10, 100, 30, step=10)
 
     if st.button("🔄 새로고침 (캐시 초기화)", type="primary", use_container_width=True):
@@ -377,23 +466,25 @@ with st.sidebar:
         st.session_state["ko_cache"] = {}
         st.rerun()
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V3.1")
-st.caption("유럽 주요 언론사 18곳 + 기자 30명 공신력(Tier) · 구글 드라이브 투명 로고 · 고속 한글 번역")
+# =====================================================================
+# 7. 메인 화면 (KPI 요약 + 빠른 탭 + 리포트 카드)
+# =====================================================================
+st.title("⚽ 실시간 축구 이적 루머 대시보드")
+st.caption("유럽 18개 주요 언론사 · 30명 기자 공신력(Tier) 판별 · 블로그/카페 리포트 원클릭 생성")
 
 with st.spinner("18개 해외 언론사에서 최신 이적 소식을 불러오는 중..."):
     raw_rumors = fetch_all_rumors(selected_sources)
 
-filtered_rumors = [r for r in raw_rumors if r["tier"] in selected_tiers][:max_items]
+target_rumors = raw_rumors[:max_items]
 
-# 병렬 한글 번역 실행
-if auto_translate and filtered_rumors:
+if auto_translate and target_rumors:
     with st.spinner("기사 제목을 한글로 번역하는 중..."):
-        ko_map = translate_batch_parallel([r["title_en"] for r in filtered_rumors])
+        ko_map = translate_batch_parallel([r["title_en"] for r in target_rumors])
 else:
-    ko_map = {r["title_en"]: r["title_en"] for r in filtered_rumors}
+    ko_map = {r["title_en"]: r["title_en"] for r in target_rumors}
 
-display_list = []
-for item in filtered_rumors:
+processed = []
+for item in target_rumors:
     title_ko = ko_map.get(item["title_en"], item["title_en"])
     clubs = detect_clubs(item["title_en"], title_ko, gdrive_logos)
     club_names = " ".join([c[0] for c in clubs])
@@ -408,46 +499,83 @@ for item in filtered_rumors:
     item_copy = item.copy()
     item_copy["title_ko"] = title_ko
     item_copy["clubs"] = clubs
-    display_list.append(item_copy)
+    processed.append(item_copy)
 
-st.success(f"총 {len(display_list)}건의 이적 소식을 표시 중입니다.")
+# 상단 KPI 요약 카드
+t1_cnt = sum(1 for x in processed if x["tier"] == 1)
+t2_cnt = sum(1 for x in processed if x["tier"] == 2)
+t3_cnt = sum(1 for x in processed if x["tier"] == 3)
 
-for item in display_list:
-    with st.container(border=True):
-        col_logo, col_content = st.columns([1, 11])
+k1, k2, k3, k4 = st.columns(4)
+k1.markdown(f'<div class="kpi-card"><div class="kpi-label">전체 이적 소식</div><div class="kpi-value">{len(processed)}건</div></div>', unsafe_allow_html=True)
+k2.markdown(f'<div class="kpi-card"><div class="kpi-label">🟢 Tier 1 (최상위)</div><div class="kpi-value" style="color:#10b981;">{t1_cnt}건</div></div>', unsafe_allow_html=True)
+k3.markdown(f'<div class="kpi-card"><div class="kpi-label">🟡 Tier 2 (신뢰도 높음)</div><div class="kpi-value" style="color:#f59e0b;">{t2_cnt}건</div></div>', unsafe_allow_html=True)
+k4.markdown(f'<div class="kpi-card"><div class="kpi-label">🔴 Tier 3 (루머 주의)</div><div class="kpi-value" style="color:#ef4444;">{t3_cnt}건</div></div>', unsafe_allow_html=True)
 
-        with col_logo:
-            logo_shown = False
-            if item["clubs"]:
-                for _, logo_url in item["clubs"]:
-                    if logo_url:
-                        img_bytes = get_transparent_logo_bytes(logo_url)
+st.write("")
+
+# 신뢰도별 빠른 탭
+tab_all, tab_t1, tab_t2, tab_t3 = st.tabs([
+    f"📋 전체 ({len(processed)})",
+    f"🟢 Tier 1 핵심 ({t1_cnt})",
+    f"🟡 Tier 2 유력 ({t2_cnt})",
+    f"🔴 Tier 3 루머 ({t3_cnt})"
+])
+
+def render_rumor_cards(items: list):
+    if not items:
+        st.info("해당 조건에 맞는 이적 소식이 없습니다.")
+        return
+
+    for item in items:
+        with st.container(border=True):
+            col_logo, col_content = st.columns([1, 11], vertical_alignment="center")
+
+            with col_logo:
+                logo_shown = False
+                for _, f_id in item["clubs"]:
+                    if f_id:
+                        img_bytes = get_transparent_logo_bytes(f_id)
                         if img_bytes:
-                            st.image(img_bytes, width=54)
+                            st.image(img_bytes, width=56)
                             logo_shown = True
                             break
-            if not logo_shown:
-                st.markdown("## ⚽")
+                if not logo_shown:
+                    st.markdown("<div style='font-size:2.2rem; text-align:center;'>⚽</div>", unsafe_allow_html=True)
 
-        with col_content:
-            tier_badge = TIER_META[item["tier"]]["badge"]
-            club_badges = " ".join([f"`#{c[0]}`" for c in item["clubs"]])
-            journo_tag = f"  |  🎙️ **{item['journalist']['name']}** ({item['journalist']['note']})" if item["journalist"] else ""
-
-            st.markdown(f"{tier_badge}  **[{item['source']}]** {club_badges}{journo_tag}")
-            st.markdown(f"#### {item['title_ko']}")
-            st.caption(f"🌐 원문: {item['title_en']}  |  🕒 {item['published_kst']}  |  [원문 기사 보기]({item['link']})")
-
-            with st.expander("📋 블로그·카페용 텍스트 복사하기"):
-                tier_text = TIER_META[item["tier"]]["short"]
-                journo_line = f"- 담당 기자: {item['journalist']['name']} ({item['journalist']['note']})\n" if item["journalist"] else ""
-                copy_text = (
-                    f"[해외 축구 이적 루머] {item['title_ko']}\n\n"
-                    f"- 신뢰도: {tier_text}\n"
-                    f"- 출처 언론사: {item['source']} ({item['source_note']})\n"
-                    f"{journo_line}"
-                    f"- 원문 제목: {item['title_en']}\n"
-                    f"- 보도 시각: {item['published_kst']}\n"
-                    f"- 원문 링크: {item['link']}"
+            with col_content:
+                t_meta = TIER_META[item["tier"]]
+                club_html = "".join([f'<span class="badge-club">#{html.escape(c[0])}</span>' for c in item["clubs"]])
+                journo_html = (
+                    f'<span class="badge-journo">🎙️ {html.escape(item["journalist"]["name"])}</span>'
+                    if item["journalist"] else ""
                 )
-                st.code(copy_text, language=None)
+
+                card_html = f"""
+                <div class="tier-bar-{item['tier']}">
+                    <div class="rumor-header">
+                        <span class="badge {t_meta['css']}">{t_meta['badge']}</span>
+                        <span class="badge-src">{html.escape(item['source'])}</span>
+                        {club_html}
+                        {journo_html}
+                    </div>
+                    <div class="rumor-title">{html.escape(item['title_ko'])}</div>
+                    <div class="rumor-meta">
+                        🌐 {html.escape(item['title_en'])} &nbsp;|&nbsp; 🕒 {item['rel_time']} ({item['published_kst']}) &nbsp;|&nbsp;
+                        <a href="{item['link']}" target="_blank">원문 보기 ↗</a>
+                    </div>
+                </div>
+                """
+                st.markdown(card_html, unsafe_allow_html=True)
+
+                with st.expander("📋 블로그·카페용 보고서 복사하기"):
+                    st.code(build_report_text(item), language=None)
+
+with tab_all:
+    render_rumor_cards(processed)
+with tab_t1:
+    render_rumor_cards([x for x in processed if x["tier"] == 1])
+with tab_t2:
+    render_rumor_cards([x for x in processed if x["tier"] == 2])
+with tab_t3:
+    render_rumor_cards([x for x in processed if x["tier"] == 3])
