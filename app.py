@@ -12,7 +12,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V8.4", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V8.5", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 DEFAULT_GSHEET_WEBHOOK = "https://script.google.com/macros/s/AKfycbxzhNx1tPk9VwMvYO0kt-0SiOYPULcaScyba8IRjgsd9z2nQlveNxXvtme79xcfE2-ZQQ/exec"
@@ -308,12 +308,26 @@ def gsheet_load(url: str):
     return {"rumors": [], "bookmarks": [], "ai_reports": []}
 
 def gsheet_post(url: str, payload: dict):
-    if not is_valid_webhook(url): return None
+    if not is_valid_webhook(url):
+        return {"status": "error", "message": "웹 앱 URL 형식 오류"}
     try:
-        r = requests.post(url.strip(), json=payload, timeout=20)
-        if r.status_code == 200: return r.json()
-    except Exception: pass
-    return None
+        r = requests.post(
+            url.strip(),
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "text/plain; charset=utf-8"},
+            timeout=25,
+            allow_redirects=True,
+        )
+        if r.status_code == 200:
+            try:
+                return r.json()
+            except Exception:
+                if "accounts.google.com" in r.url or "<html" in r.text[:200].lower():
+                    return {"status": "error", "message": "구글 로그인 화면 반환 (Apps Script 권한 '모든 사용자' 확인)"}
+                return {"status": "error", "message": f"JSON 파싱 실패: {r.text[:100]}"}
+        return {"status": "error", "message": f"HTTP {r.status_code} 오류"}
+    except Exception as e:
+        return {"status": "error", "message": f"통신 오류: {e}"}
 
 def gsheet_save_rumors(url: str, items: list):
     if not is_valid_webhook(url) or not items: return 0
@@ -362,7 +376,9 @@ def gsheet_save_ai_report(url: str, item: dict, ai: dict) -> bool:
     res = gsheet_post(url, payload)
     if res and res.get("status") == "ok":
         gsheet_load.clear()
+        ai["_sheet_err"] = ""
         return True
+    ai["_sheet_err"] = (res or {}).get("message", "응답 없음")
     return False
 
 def gsheet_cleanup_records(url: str, action: str, cutoff_str: str, season_label: str = "", include_ai: bool = False):
@@ -431,7 +447,6 @@ def resolve_real_url(url: str) -> str:
     if not article_id:
         return url
 
-    # 1) 구형 Google News Base64 Protobuf 해독
     try:
         padded = article_id + "=" * (-len(article_id) % 4)
         raw_bytes = base64.urlsafe_b64decode(padded)
@@ -443,7 +458,6 @@ def resolve_real_url(url: str) -> str:
     except Exception:
         pass
 
-    # 2) 신형 Google News batchexecute (Fbv4je) 해독
     try:
         sess = requests.Session()
         r = sess.get(f"https://news.google.com/articles/{article_id}", headers=HEADERS, timeout=8)
@@ -486,7 +500,6 @@ def resolve_real_url(url: str) -> str:
     except Exception:
         pass
 
-    # 3) 리다이렉트 추적 폴백
     try:
         r3 = requests.get(url, headers=HEADERS, timeout=6, allow_redirects=True)
         if r3.url and "news.google.com" not in r3.url:
@@ -762,23 +775,78 @@ def detect_clubs_simple(title_en: str, club_col: str = "") -> set:
         if re.search(rf"\b{re.escape(k)}\b", cleaned): res.add(kr)
     return res
 
+def _translate_chunk_google(chunk: list) -> list:
+    joined = "\n".join(t.replace("\n", " ").strip() for t in chunk)
+    try:
+        r = requests.get(
+            "https://translate.googleapis.com/translate_a/single",
+            params={"client": "gtx", "sl": "auto", "tl": "ko", "dt": "t", "q": joined},
+            headers=HEADERS,
+            timeout=8,
+        )
+        if r.status_code == 200:
+            full = "".join(p[0] for p in r.json()[0] if p and p[0])
+            lines = [ln.strip() for ln in full.splitlines() if ln.strip()]
+            if len(lines) == len(chunk):
+                return lines
+    except Exception:
+        pass
+    return []
+
 def translate_one(text: str) -> str:
     try:
-        r = requests.get("https://translate.googleapis.com/translate_a/single", params={"client":"gtx","sl":"auto","tl":"ko","dt":"t","q":text}, headers=HEADERS, timeout=5)
+        r = requests.get(
+            "https://translate.googleapis.com/translate_a/single",
+            params={"client": "gtx", "sl": "auto", "tl": "ko", "dt": "t", "q": text},
+            headers=HEADERS,
+            timeout=5,
+        )
         if r.status_code == 200:
-            tr = "".join(p[0] for p in r.json()[0] if p[0]).strip()
-            if tr: return tr
-    except Exception: pass
-    try: return GoogleTranslator(source="auto", target="ko").translate(text) or text
-    except Exception: return text
+            tr = "".join(p[0] for p in r.json()[0] if p and p[0]).strip()
+            if tr:
+                return tr
+    except Exception:
+        pass
+    try:
+        return GoogleTranslator(source="auto", target="ko").translate(text) or text
+    except Exception:
+        return text
 
-def translate_batch(texts: list) -> dict:
+def translate_batch(texts: list, api_key: str = "", ai_mode: str = "") -> dict:
     cache = st.session_state.setdefault("ko_cache", {})
-    todo = [t for t in texts if t not in cache]
+    todo = [t for t in dict.fromkeys(texts) if t and t not in cache]
     if todo:
-        with ThreadPoolExecutor(max_workers=8) as ex:
-            for orig, ko in zip(todo, ex.map(translate_one, todo)):
-                if ko != orig: cache[orig] = ko
+        still_todo = []
+        for i in range(0, len(todo), 12):
+            chunk = todo[i:i + 12]
+            res_lines = _translate_chunk_google(chunk)
+            if res_lines:
+                for orig, ko in zip(chunk, res_lines):
+                    if ko and ko != orig:
+                        cache[orig] = ko
+                    else:
+                        still_todo.append(orig)
+            else:
+                still_todo.extend(chunk)
+
+        if still_todo and api_key:
+            numbered = "\n".join(f"{idx+1}. {t}" for idx, t in enumerate(still_todo))
+            prompt = (
+                f"아래 영어 축구 이적 기사 제목 {len(still_todo)}개를 자연스러운 한국어 헤드라인으로 번역해 "
+                f"JSON 문자열 배열([\"번역1\", \"번역2\", ...])로만 응답하세요. 개수와 순서를 정확히 맞추세요.\n{numbered}"
+            )
+            ai_tr, _, _ = call_gemini(api_key, ai_mode, prompt, json_mode=True)
+            if isinstance(ai_tr, list) and len(ai_tr) == len(still_todo):
+                for orig, ko in zip(still_todo, ai_tr):
+                    if isinstance(ko, str) and ko.strip():
+                        cache[orig] = ko.strip()
+                still_todo = []
+
+        if still_todo:
+            with ThreadPoolExecutor(max_workers=3) as ex:
+                for orig, ko in zip(still_todo, ex.map(translate_one, still_todo)):
+                    if ko and ko != orig:
+                        cache[orig] = ko
     return {t: cache.get(t, t) for t in texts}
 
 def detect_journalist(text: str):
@@ -1080,6 +1148,7 @@ st.session_state.setdefault("timeline_blogs", {})
 st.session_state.setdefault("bookmarks", {})
 st.session_state.setdefault("quick_club", "")
 st.session_state.setdefault("time_filter", "전체")
+st.session_state.setdefault("open_exp", "")
 st.session_state.setdefault("cleanup_cutoff_date", (datetime.now(KST) - timedelta(days=30)).date())
 
 try: default_key = st.secrets.get("GEMINI_API_KEY", "")
@@ -1099,7 +1168,7 @@ with st.sidebar:
     gdrive_url = st.text_input("📁 구글 드라이브 로고 폴더 URL", value=DEFAULT_GDRIVE_FOLDER)
     gdrive_logos = load_gdrive_logos(gdrive_url)
     selected_sources = st.multiselect("📰 언론사 & 1티어 기자 피드 (42곳)", list(FEEDS.keys()), default=list(FEEDS.keys()))
-    auto_translate = st.toggle("한글 자동 번역 (무료)", value=True)
+    auto_translate = st.toggle("한글 자동 번역 (무료 + AI 백업)", value=True)
     auto_refresh = st.toggle("⏱️ 10분 자동 새로고침", value=False, help="켜두면 10분마다 최신 기사를 자동 갱신합니다.")
     if auto_refresh:
         if "next_refresh_ts" not in st.session_state: st.session_state["next_refresh_ts"] = time.time() + 600
@@ -1133,7 +1202,6 @@ with st.sidebar:
         fetch_all.clear(); load_gdrive_logos.clear(); get_logo_bytes.clear()
         get_available_models.clear(); gsheet_load.clear()
         resolve_real_url.clear(); fetch_article_body_enhanced.clear()
-        st.session_state["ko_cache"] = {}
         st.session_state["_ai_synced"] = False
         if auto_refresh: st.session_state["next_refresh_ts"] = time.time() + 600
         st.rerun()
@@ -1179,8 +1247,8 @@ for hr in gs_rumors:
         "raw": hr,
     })
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V8.4")
-st.caption("원문 해독·우회·수동복붙 · 복수 매체 통합 AI 교차검증 · AI 분석 시트 저장 · 달력 기준 아카이브/정리")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V8.5")
+st.caption("묶음·AI 백업 번역 · 원문 해독/우회/수동복붙 · 복수 매체 교차검증 · AI 분석 시트 저장 · 달력 아카이브")
 
 q_clubs = ["전체", "아스널", "맨시티", "맨유", "리버풀", "첼시", "토트넘", "레알마드리드", "바르셀로나", "바이에른뮌헨"]
 q_cols = st.columns(len(q_clubs))
@@ -1213,7 +1281,7 @@ for x in time_filtered_raw:
     cond_filtered.append(x)
 
 raw = cond_filtered[:max_items]
-ko_map = translate_batch([r["title_en"] for r in raw]) if (auto_translate and raw) else {r["title_en"]: r["title_en"] for r in raw}
+ko_map = translate_batch([r["title_en"] for r in raw], gemini_key, ai_mode) if (auto_translate and raw) else {r["title_en"]: r["title_en"] for r in raw}
 
 club_counter = Counter()
 all_enriched = []
@@ -1435,7 +1503,9 @@ def render_list(items: list, prefix: str):
                     for rel in related_list:
                         rtm = TIER_META[rel["tier"]]
                         st.markdown(f"- **{rtm['badge']}** `{rel['source']}` ({rel['rel_time']}) — [{rel['title_ko']}]({rel['link']})")
-            with st.expander("✍️ 블로그 표 요약 & 카페 리포트 생성"):
+
+            exp_key = f"{prefix}_{idx}"
+            with st.expander("✍️ 블로그 표 요약 & 카페 리포트 생성", expanded=(st.session_state.get("open_exp") == exp_key)):
                 manual_txt = st.text_area(
                     "📋 원문 수동 복붙 (유료 기사·추출 차단 시 원문을 붙여넣으면 이 내용을 최우선으로 분석)",
                     key=f"manual_{prefix}_{idx}",
@@ -1448,7 +1518,13 @@ def render_list(items: list, prefix: str):
                     bc1, bc2 = st.columns([1, 0.01])
 
                 with bc1:
-                    if st.button("✨ 단일 원문 AI 요약 (해독·우회·수동복붙)", key=f"ai_{prefix}_{idx}", type="primary", use_container_width=True):
+                    if st.button(
+                        "✨ 단일 원문 AI 요약 (해독·우회·수동복붙)",
+                        key=f"ai_{prefix}_{idx}",
+                        type="primary",
+                        on_click=lambda k=exp_key: st.session_state.__setitem__("open_exp", k),
+                        use_container_width=True,
+                    ):
                         if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
                         else:
                             with st.spinner("원문 해독·우회 추출 및 AI 분석 중..."):
@@ -1469,7 +1545,12 @@ def render_list(items: list, prefix: str):
                                     st.error(f"AI 분석 실패 ({err})")
                 if related_list:
                     with bc2:
-                        if st.button(f"🔥 동시 보도 {len(related_list)+1}개 매체 통합 AI 교차검증", key=f"ai_multi_{prefix}_{idx}", use_container_width=True):
+                        if st.button(
+                            f"🔥 동시 보도 {len(related_list)+1}개 매체 통합 AI 교차검증",
+                            key=f"ai_multi_{prefix}_{idx}",
+                            on_click=lambda k=exp_key: st.session_state.__setitem__("open_exp", k),
+                            use_container_width=True,
+                        ):
                             if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
                             else:
                                 with st.spinner("동시 보도 매체 최대 5곳 원문 병렬 수집 및 교차검증 분석 중..."):
@@ -1485,17 +1566,22 @@ def render_list(items: list, prefix: str):
                 if ai_data:
                     meta_col1, meta_col2 = st.columns([3.2, 1])
                     with meta_col1:
-                        save_tag = "💾 구글 시트 저장됨" if ai_data.get("_sheet_saved") else "⚠️ 시트 미저장 (Apps Script 업데이트 필요)"
+                        save_tag = "💾 구글 시트 저장됨" if ai_data.get("_sheet_saved") else f"⚠️ 시트 미저장 ({s_str(ai_data.get('_sheet_err'), '원인 미상')})"
                         st.caption(f"🔎 추출 경로: `{s_str(ai_data.get('_extract_meta'), '완료')}` &nbsp;|&nbsp; 🤖 모델: `{s_str(ai_data.get('_used_model'), 'Gemini')}` &nbsp;|&nbsp; {save_tag}")
                     with meta_col2:
                         if is_valid_webhook(gsheet_url) and not ai_data.get("_sheet_saved"):
-                            if st.button("💾 시트에 수동 저장", key=f"sv_ai_{prefix}_{idx}", use_container_width=True):
+                            if st.button(
+                                "💾 시트에 수동 저장",
+                                key=f"sv_ai_{prefix}_{idx}",
+                                on_click=lambda k=exp_key: st.session_state.__setitem__("open_exp", k),
+                                use_container_width=True,
+                            ):
                                 ok = gsheet_save_ai_report(gsheet_url, item, ai_data)
                                 if ok:
                                     ai_data["_sheet_saved"] = True
                                     st.success("저장 완료!")
                                 else:
-                                    st.warning("구글 시트 Apps Script에 save_ai_report 액션이 필요합니다.")
+                                    st.error(f"저장 실패: {s_str(ai_data.get('_sheet_err'), '응답 없음')}")
 
                 sub_blog, sub_cafe = st.tabs(["📝 블로그용 표 요약 (복붙용)", "🎨 카페용 스카우팅 리포트 (PNG + 요약)"])
                 with sub_blog:
@@ -1611,7 +1697,7 @@ with tab_hist:
                             time.sleep(1.0)
                             st.rerun()
                         else:
-                            st.error("아카이브 이동에 실패했습니다. 파트 3의 최신 Apps Script(Code.gs)가 배포되었는지 확인해 주세요.")
+                            st.error("아카이브 이동에 실패했습니다. 최신 Apps Script(Code.gs)가 배포되었는지 확인해 주세요.")
             with act3:
                 confirm_del = st.checkbox("⚠️ 영구 삭제 확인", key="confirm_perm_del")
                 if st.button("🗑️ 시트에서 완전 삭제", disabled=(not confirm_del or (len(old_rumors) == 0 and (not include_ai or len(old_ai) == 0))), use_container_width=True):
@@ -1622,5 +1708,5 @@ with tab_hist:
                             time.sleep(1.0)
                             st.rerun()
                         else:
-                            st.error("삭제 처리에 실패했습니다. 파트 3의 최신 Apps Script(Code.gs)가 배포되었는지 확인해 주세요.")
-# ==================== PART 2 끝 (app.py 완성) ====================
+                            st.error("삭제 처리에 실패했습니다. 최신 Apps Script(Code.gs)가 배포되었는지 확인해 주세요.")
+# ==================== PART 2 끝 (app.py V8.5 완성) ====================
