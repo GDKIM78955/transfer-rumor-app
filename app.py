@@ -1508,6 +1508,7 @@ with st.sidebar:
     elif gsheet_url: st.warning("⚠️ /exec 로 끝나는 웹 앱 URL을 넣어주세요.")
     st.divider()
     strict_mode = st.toggle("🎯 엄격한 선수 이적 필터", value=True)
+    include_archive_1y = st.toggle("📅 1년 장기 이적설 추적 (아카이브 포함)", value=True, help="아카이브 탭의 최근 1년 기록까지 합쳐서 지속성·단계 급진전·타임라인을 분석합니다.")
     gdrive_url = st.text_input("📁 구글 드라이브 로고 폴더 URL", value=DEFAULT_GDRIVE_FOLDER)
     gdrive_logos = load_gdrive_logos(gdrive_url)
     selected_sources = st.multiselect("📰 언론사 & 1티어 기자 피드 (42곳)", list(FEEDS.keys()), default=list(FEEDS.keys()))
@@ -1539,7 +1540,7 @@ with st.sidebar:
     st.session_state["time_filter"] = time_filter
     stage_filter = st.selectbox("📌 진행 단계 필터", STAGE_FILTERS, index=0)
     fee_filter = st.selectbox("💰 이적 조건 필터", FEE_FILTERS, index=0)
-    search_query = st.text_input("🔍 선수 / 구단 / 기자 통합 검색 (과거 기록 포함)", value=st.session_state["quick_club"])
+    search_query = st.text_input("🔍 선수 / 구단 / 기자 통합 검색 (1년 아카이브 포함)", value=st.session_state["quick_club"])
     max_items = st.slider("화면에 표시할 최대 기사 수 (시트 저장은 14일 무제한)", 10, 100, 40, step=5)
     if st.button("🔄 새로고침 (캐시 초기화)", type="primary", use_container_width=True):
         fetch_all.clear(); load_gdrive_logos.clear(); get_logo_bytes.clear()
@@ -1550,9 +1551,10 @@ with st.sidebar:
         if auto_refresh: st.session_state["next_refresh_ts"] = time.time() + 600
         st.rerun()
 
-gs_data = gsheet_load(gsheet_url) if is_valid_webhook(gsheet_url) else {"rumors": [], "bookmarks": [], "ai_reports": []}
+gs_data = gsheet_load(gsheet_url) if is_valid_webhook(gsheet_url) else {"rumors": [], "bookmarks": [], "ai_reports": [], "archives": []}
 gs_rumors = gs_data.get("rumors", [])
 gs_ai_rows = gs_data.get("ai_reports", [])
+gs_archives = gs_data.get("archives", [])
 
 # 이미 시트에 저장된 링크는 중복 번역·전송 생략
 saved_links_set = st.session_state.setdefault("_gs_saved_links", set())
@@ -1587,19 +1589,45 @@ if is_valid_webhook(gsheet_url) and not st.session_state.get("_ai_synced"):
                 pass
     st.session_state["_ai_synced"] = True
 
+# [V8.6.3] 루머기록 + 최근 1년 아카이브 통합 인덱스 구축
 hist_index = []
+_hist_seen = set()
+one_year_ago = datetime.now(KST) - timedelta(days=365)
+
 for hr in gs_rumors:
+    lnk = str(hr.get("링크") or "").strip()
+    if lnk in _hist_seen: continue
+    if lnk: _hist_seen.add(lnk)
     h_stg = hr.get("진행단계", "관심 / 링크")
     hist_index.append({
-        "link": hr.get("링크", ""), "stage": h_stg, "rank": STAGE_RANK.get(h_stg, 1),
+        "link": lnk, "stage": h_stg, "rank": STAGE_RANK.get(h_stg, 1),
         "clubs": detect_clubs_simple(hr.get("영문제목", ""), hr.get("구단", "")),
         "tokens": extract_topic_tokens(hr.get("영문제목", "")),
         "dt": parse_sheet_dt(hr.get("보도시각", "") or hr.get("저장시각", "")),
-        "raw": hr,
+        "is_archive": False, "season": "", "raw": hr,
     })
 
+arch_1y_cnt = 0
+if include_archive_1y and gs_archives:
+    for ar in gs_archives:
+        # AI분석 아카이브 행이 섞여 있을 경우 루머 행만 선별
+        if not (ar.get("영문제목") or ar.get("한글제목")): continue
+        dt_a = parse_sheet_dt(ar.get("보도시각", "") or ar.get("저장시각", ""))
+        if dt_a and dt_a < one_year_ago: continue
+        lnk = str(ar.get("링크") or "").strip()
+        if lnk and lnk in _hist_seen: continue
+        if lnk: _hist_seen.add(lnk)
+        h_stg = ar.get("진행단계", "관심 / 링크")
+        hist_index.append({
+            "link": lnk, "stage": h_stg, "rank": STAGE_RANK.get(h_stg, 1),
+            "clubs": detect_clubs_simple(ar.get("영문제목", ""), ar.get("구단", "")),
+            "tokens": extract_topic_tokens(ar.get("영문제목", "")),
+            "dt": dt_a, "is_archive": True, "season": ar.get("시즌", "아카이브"), "raw": ar,
+        })
+        arch_1y_cnt += 1
+
 st.title("⚽ 실시간 축구 이적 루머 대시보드 V8.6")
-st.caption("최근 14일 엄격 필터 무제한 기록 · ⚡ 이적 보드(카페PNG·블로그표) · 원클릭 일괄 AI 분석 · 복수 매체 교차검증")
+st.caption("최근 14일 엄격 수집 · 1년 장기 이적설 추적(아카이브 통합) · ⚡ 이적 보드(카페PNG·블로그표) · 일괄 AI 분석")
 
 q_clubs = ["전체", "아스널", "맨시티", "맨유", "리버풀", "첼시", "토트넘", "레알마드리드", "바르셀로나", "바이에른뮌헨"]
 q_cols = st.columns(len(q_clubs))
@@ -1609,10 +1637,8 @@ for i, qc in enumerate(q_clubs):
 
 with st.spinner("1티어 기자 속보 및 유럽 빅리그·중소리그 42곳에서 최근 14일 이적 루머를 불러오는 중..."):
     fetched_raw = fetch_all(selected_sources, strict_mode)
-    # [V8.6.2] 최근 14일(2주) 이내 보도된 기사만 선별 (묵은 과거 기사·날짜 미상 자동 제외)
     all_raw = [x for x in fetched_raw if x.get("hours_ago", 999999) <= 24 * 14]
 
-# [V8.6.2] 최근 14일 이내 신규 루머만 상한 없이 시트에 자동 기록
 if is_valid_webhook(gsheet_url) and all_raw:
     unsaved_raw = [x for x in all_raw if x.get("link") and x["link"].strip() not in saved_links_set]
     if unsaved_raw:
@@ -1703,7 +1729,8 @@ if search_query.strip():
         combined[p["link"]] = {
             "dt": p["dt"] if p["dt"].year > 1970 else None, "date_str": p["published_kst"],
             "tier": f"Tier {p['tier']}", "source": p["source"], "stage": p["stage"],
-            "title_ko": p["title_ko"], "title_en": p["title_en"], "link": p["link"], "from_sheet": False
+            "title_ko": p["title_ko"], "title_en": p["title_en"], "link": p["link"],
+            "from_sheet": False, "season_tag": ""
         }
     for hi in hist_index:
         hr = hi["raw"]
@@ -1712,7 +1739,8 @@ if search_query.strip():
             combined[hr["링크"]] = {
                 "dt": hi["dt"], "date_str": hr.get("보도시각", "") or hr.get("저장시각", ""),
                 "tier": hr.get("티어", "Tier 2"), "source": hr.get("언론사", ""), "stage": hr.get("진행단계", "관심 / 링크"),
-                "title_ko": hr.get("한글제목", ""), "title_en": hr.get("영문제목", ""), "link": hr["링크"], "from_sheet": True
+                "title_ko": hr.get("한글제목", ""), "title_en": hr.get("영문제목", ""), "link": hr["링크"],
+                "from_sheet": True, "season_tag": f"📦 {hi['season']}" if hi["is_archive"] else ""
             }
     all_matched = list(combined.values())
     all_matched.sort(key=lambda x: x["dt"] or datetime(1970, 1, 1, tzinfo=KST), reverse=True)
@@ -1720,17 +1748,19 @@ if search_query.strip():
     if valid_dts:
         first_dt, last_dt = min(valid_dts), max(valid_dts)
         span_days = max(1, (last_dt - first_dt).days + 1)
-        span_txt = f"{first_dt.strftime('%m/%d')} ~ {last_dt.strftime('%m/%d')} ({span_days}일간 지속)"
+        fmt = "%y/%m/%d" if first_dt.year != last_dt.year or span_days > 90 else "%m/%d"
+        span_txt = f"{first_dt.strftime(fmt)} ~ {last_dt.strftime(fmt)} ({span_days}일간 지속)"
     else:
         span_txt = "날짜 정보 없음"
     tc = Counter(x["tier"] for x in all_matched)
     sc = Counter(x["stage"] for x in all_matched)
     stage_order = ["관심 / 링크", "재계약 논의", "오퍼 / 협상", "협상 임박", "확정 / 오피셜"]
     flow_txt = " ➔ ".join([f"{s}({sc[s]}건)" for s in stage_order if sc[s] > 0]) or "기록 없음"
+    scope_lbl = "실시간 + 루머기록 + 최근 1년 아카이브" if include_archive_1y else "실시간 + 루머기록"
 
     st.markdown(
         f'<div class="persist-box">'
-        f'<div style="font-size:1.05rem;font-weight:800;margin-bottom:6px;">📈 \'{s_esc(sq)}\' 루머 지속성 & 과거 기록 분석 (실시간 + 구글 시트 통합)</div>'
+        f'<div style="font-size:1.05rem;font-weight:800;margin-bottom:6px;">📈 \'{s_esc(sq)}\' 장기 루머 지속성 분석 ({scope_lbl})</div>'
         f'<div style="font-size:0.9rem;line-height:1.65;">'
         f'• <b>총 누적 보도:</b> {len(all_matched)}건 &nbsp;|&nbsp; <b>지속 기간:</b> {span_txt}<br>'
         f'• <b>공신력 분포:</b> 🟢 Tier 1 ({tc["Tier 1"]}건) · 🟡 Tier 2 ({tc["Tier 2"]}건) · 🔴 Tier 3 ({tc["Tier 3"]}건)<br>'
@@ -1742,17 +1772,18 @@ if search_query.strip():
             if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
             elif not all_matched: st.warning("분석할 누적 기사가 없습니다.")
             else:
-                with st.spinner(f"'{sq}' 과거 보도 타임라인 정리 중..."):
+                with st.spinner(f"'{sq}' 장기 보도 타임라인 정리 중..."):
                     tl_res, tl_err = generate_timeline_blog(gemini_key, ai_mode, sq, all_matched)
                     if tl_res: st.session_state["timeline_blogs"][sq] = tl_res
                     else: st.error(f"생성 실패: {tl_err}")
     with pc2:
         past_only = [x for x in all_matched if x["from_sheet"]]
-        with st.expander(f"📚 구글 시트에 저장된 '{sq}' 과거 기사 보기 ({len(past_only)}건)"):
+        with st.expander(f"📚 구글 시트·아카이브에 저장된 '{sq}' 과거 기사 보기 ({len(past_only)}건)"):
             if not past_only:
                 st.caption("현재 화면에 표시된 기사 외에 추가 과거 기록이 없습니다.")
-            for pr in past_only[:60]:
-                st.markdown(f"- **`{pr['date_str']}`** | **{pr['tier']}** | `{pr['stage']}` | `{pr['source']}` — [{pr['title_ko']}]({pr['link']})")
+            for pr in past_only[:80]:
+                s_tag = f" `{pr['season_tag']}` |" if pr["season_tag"] else ""
+                st.markdown(f"- **`{pr['date_str']}`** |{s_tag} **{pr['tier']}** | `{pr['stage']}` | `{pr['source']}` — [{pr['title_ko']}]({pr['link']})")
     if sq in st.session_state["timeline_blogs"]:
         render_timeline_blog_table(sq, st.session_state["timeline_blogs"][sq])
 
@@ -1778,12 +1809,12 @@ with c_b2:
                     if c_txt: st.code(c_txt, language=None)
                     else: st.error(f"생성 실패: {c_err}")
 with c_b3:
-    with st.expander("🔥 최근 7일·30일 핫 타깃 랭킹"):
+    with st.expander("🔥 최근 7일·30일·1년 핫 타깃 랭킹"):
         if not hist_index:
             st.caption("구글 시트에 기록이 쌓이면 핫 타깃 TOP 10이 자동 집계됩니다.")
         else:
-            period = st.radio("집계 기간", ["최근 7일", "최근 30일", "전체 누적"], horizontal=True, label_visibility="collapsed")
-            cutoff = datetime.now(KST) - timedelta(days=7 if period == "최근 7일" else (30 if period == "최근 30일" else 3650))
+            period = st.radio("집계 기간", ["최근 7일", "최근 30일", "최근 1년"], horizontal=True, label_visibility="collapsed")
+            cutoff = datetime.now(KST) - timedelta(days=7 if period == "최근 7일" else (30 if period == "최근 30일" else 365))
             hc_club, hc_tok = Counter(), Counter()
             for hi in hist_index:
                 if hi["dt"] and hi["dt"] < cutoff: continue
@@ -1807,7 +1838,7 @@ ai_saved_cnt = len(gs_ai_rows)
 k1, k2, k3, k4 = st.columns(4)
 k1.markdown(f'<div class="kpi-card"><div class="kpi-label">선별된 루머 ({st.session_state["time_filter"]})</div><div class="kpi-value">{len(processed)}건</div></div>', unsafe_allow_html=True)
 k2.markdown(f'<div class="kpi-card"><div class="kpi-label">🟢 Tier 1 (최상위)</div><div class="kpi-value" style="color:#10b981;">{t1}건</div></div>', unsafe_allow_html=True)
-k3.markdown(f'<div class="kpi-card"><div class="kpi-label">⚡ 이적 보드 / 시트 누적</div><div class="kpi-value" style="color:#38bdf8;">{ai_saved_cnt} / {hist_cnt}</div></div>', unsafe_allow_html=True)
+k3.markdown(f'<div class="kpi-card"><div class="kpi-label">⚡ 이적 보드 / 1년 누적</div><div class="kpi-value" style="color:#38bdf8;">{ai_saved_cnt} / {hist_cnt + arch_1y_cnt}</div></div>', unsafe_allow_html=True)
 k4.markdown(f'<div class="kpi-card"><div class="kpi-label">⭐ 포스팅 대기함</div><div class="kpi-value" style="color:#eab308;">{bm_cnt}건</div></div>', unsafe_allow_html=True)
 st.write("")
 
@@ -1994,7 +2025,7 @@ with tab_hist:
             if hist_q:
                 hq = hist_q.lower()
                 h_rows = [r for r in h_rows if hq in f"{r.get('한글제목','')} {r.get('영문제목','')} {r.get('구단','')} {r.get('언론사','')} {r.get('기자','')}".lower()]
-            st.caption(f"총 {len(h_rows)}건의 누적 기록 (최신순)")
+            st.caption(f"총 {len(h_rows)}건의 활성 루머 기록 (아카이브 1년 연동: {arch_1y_cnt}건)")
             for r in h_rows[:100]:
                 st.markdown(f"- **`{r.get('보도시각','')}`** | **{r.get('티어','')}** | `{r.get('진행단계','')}` | `{r.get('언론사','')}` — [{r.get('한글제목','')}]({r.get('링크','')})")
         with sub_h_ai:
@@ -2013,7 +2044,7 @@ with tab_hist:
                     )
         with sub_h_clean:
             st.subheader("📅 달력 기준일 선택 & 시트 기록 정리")
-            st.caption("선택한 기준 날짜보다 **이전**에 보도된 오래된 `루머기록`을 단일 `아카이브` 탭으로 옮기거나 삭제해 대시보드 속도를 쾌적하게 유지합니다. (`포스팅대기함`과 `AI분석`은 기본 보호됩니다.)")
+            st.caption("선택한 기준 날짜보다 **이전**에 보도된 오래된 `루머기록`을 단일 `아카이브` 탭으로 옮기거나 삭제합니다. `아카이브`로 옮긴 기록도 최근 1년 치는 장기 이적설 추적에 자동 포함됩니다.")
             qp1, qp2, qp3, qp4 = st.columns(4)
             if qp1.button("14일 전으로 설정", use_container_width=True):
                 st.session_state["cleanup_cutoff_date"] = (datetime.now(KST) - timedelta(days=14)).date(); st.rerun()
@@ -2080,4 +2111,4 @@ with tab_hist:
                             st.rerun()
                         else:
                             st.error("삭제 처리에 실패했습니다. 최신 Apps Script(Code.gs)가 배포되었는지 확인해 주세요.")
-# ==================== PART 3 끝 (app.py V8.6.2 완성) ====================
+# ==================== PART 3 끝 (app.py V8.6.3 완성) ====================
