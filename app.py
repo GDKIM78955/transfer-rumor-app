@@ -1492,7 +1492,7 @@ st.session_state.setdefault("bookmarks", {})
 st.session_state.setdefault("quick_club", "")
 st.session_state.setdefault("time_filter", "전체")
 st.session_state.setdefault("open_exp", "")
-st.session_state.setdefault("cleanup_cutoff_date", (datetime.now(KST) - timedelta(days=30)).date())
+st.session_state.setdefault("cleanup_cutoff_date", (datetime.now(KST) - timedelta(days=14)).date())
 
 try: default_key = st.secrets.get("GEMINI_API_KEY", "")
 except Exception: default_key = ""
@@ -1504,7 +1504,7 @@ with st.sidebar:
     gemini_key = st.text_input("🔑 Gemini API 키", value=default_key, type="password")
     ai_mode = st.selectbox("⚡ AI 모델 우선순위", ["기본 lite 우선 (한도 넉넉)", "일반 flash 우선"], index=0)
     gsheet_url = st.text_input("📊 구글 시트 웹 앱 URL (/exec)", value=default_gsheet, type="password")
-    if is_valid_webhook(gsheet_url): st.success("📊 구글 시트 연동됨 (전체 루머 무제한 자동 저장)")
+    if is_valid_webhook(gsheet_url): st.success("📊 구글 시트 연동됨 (최근 14일 루머 무제한 저장)")
     elif gsheet_url: st.warning("⚠️ /exec 로 끝나는 웹 앱 URL을 넣어주세요.")
     st.divider()
     strict_mode = st.toggle("🎯 엄격한 선수 이적 필터", value=True)
@@ -1540,7 +1540,7 @@ with st.sidebar:
     stage_filter = st.selectbox("📌 진행 단계 필터", STAGE_FILTERS, index=0)
     fee_filter = st.selectbox("💰 이적 조건 필터", FEE_FILTERS, index=0)
     search_query = st.text_input("🔍 선수 / 구단 / 기자 통합 검색 (과거 기록 포함)", value=st.session_state["quick_club"])
-    max_items = st.slider("화면에 표시할 최대 기사 수 (시트 저장은 무제한)", 10, 100, 40, step=5)
+    max_items = st.slider("화면에 표시할 최대 기사 수 (시트 저장은 14일 무제한)", 10, 100, 40, step=5)
     if st.button("🔄 새로고침 (캐시 초기화)", type="primary", use_container_width=True):
         fetch_all.clear(); load_gdrive_logos.clear(); get_logo_bytes.clear()
         get_available_models.clear(); gsheet_load.clear()
@@ -1599,7 +1599,7 @@ for hr in gs_rumors:
     })
 
 st.title("⚽ 실시간 축구 이적 루머 대시보드 V8.6")
-st.caption("전체 루머 무제한 자동 기록 · ⚡ 이적 보드(로고·리그 필터) · 원클릭 일괄 AI 분석 · 복수 매체 교차검증")
+st.caption("최근 14일 엄격 필터 무제한 기록 · ⚡ 이적 보드(카페PNG·블로그표) · 원클릭 일괄 AI 분석 · 복수 매체 교차검증")
 
 q_clubs = ["전체", "아스널", "맨시티", "맨유", "리버풀", "첼시", "토트넘", "레알마드리드", "바르셀로나", "바이에른뮌헨"]
 q_cols = st.columns(len(q_clubs))
@@ -1607,10 +1607,12 @@ for i, qc in enumerate(q_clubs):
     if q_cols[i].button(qc, use_container_width=True):
         st.session_state["quick_club"] = "" if qc == "전체" else qc; st.rerun()
 
-with st.spinner("1티어 기자 속보 및 유럽 빅리그·중소리그 42곳에서 이적 루머를 불러오는 중..."):
-    all_raw = fetch_all(selected_sources, strict_mode)
+with st.spinner("1티어 기자 속보 및 유럽 빅리그·중소리그 42곳에서 최근 14일 이적 루머를 불러오는 중..."):
+    fetched_raw = fetch_all(selected_sources, strict_mode)
+    # [V8.6.2] 최근 14일(2주) 이내 보도된 기사만 선별 (묵은 과거 기사·날짜 미상 자동 제외)
+    all_raw = [x for x in fetched_raw if x.get("hours_ago", 999999) <= 24 * 14]
 
-# [V8.6] 화면 필터·표시 개수와 무관하게 수집된 신규 루머 전체를 상한 없이 시트에 자동 기록
+# [V8.6.2] 최근 14일 이내 신규 루머만 상한 없이 시트에 자동 기록
 if is_valid_webhook(gsheet_url) and all_raw:
     unsaved_raw = [x for x in all_raw if x.get("link") and x["link"].strip() not in saved_links_set]
     if unsaved_raw:
@@ -2078,4 +2080,4 @@ with tab_hist:
                             st.rerun()
                         else:
                             st.error("삭제 처리에 실패했습니다. 최신 Apps Script(Code.gs)가 배포되었는지 확인해 주세요.")
-# ==================== PART 3 끝 (app.py V8.6 완성) ====================
+# ==================== PART 3 끝 (app.py V8.6.2 완성) ====================
