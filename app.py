@@ -314,14 +314,14 @@ def is_valid_webhook(url: str) -> bool:
 
 @st.cache_data(ttl=120, show_spinner=False)
 def gsheet_load(url: str):
-    if not is_valid_webhook(url): return {"rumors": [], "bookmarks": [], "ai_reports": []}
+    if not is_valid_webhook(url): return {"rumors": [], "bookmarks": [], "ai_reports": [], "archives": []}
     try:
         r = requests.get(url.strip(), timeout=14)
         if r.status_code == 200:
             d = r.json()
             if isinstance(d, dict) and d.get("status") == "ok": return d
     except Exception: pass
-    return {"rumors": [], "bookmarks": [], "ai_reports": []}
+    return {"rumors": [], "bookmarks": [], "ai_reports": [], "archives": []}
 
 def gsheet_post(url: str, payload: dict):
     if not is_valid_webhook(url):
@@ -635,8 +635,9 @@ def analyze_article(api_key: str, mode: str, item: dict, body: str, extract_meta
     prompt = f"""유럽 축구 이적시장 전문 애널리스트로서 아래 기사 원문을 읽고 단일 JSON 객체({{...}})로만 응답하세요.
 언론사: {item['source']} (Tier {item['tier']}) / 원문 제목: {item['title_en']}
 원문 본문: {body if body else '(본문 수집 불가 - 제목 기준 분석)'}
-JSON 키(모든 값은 빈 문자열이나 문자열로 채우세요):
-{{"player_name":"핵심 선수 한글명","age_pos":"나이·포지션","from_club":"원소속팀 한글명","to_club":"영입 구단 한글명","fee":"이적료/조건","stage":"확정/오피셜, 협상 임박, 오퍼/협상, 재계약 논의, 관심/링크 중 택1","headline_ko":"블로그·카페 제목용 한 줄 요약","title_alt":"블로그 클릭용 제목 후보 2","summary_points":["핵심 팩트 1줄","핵심 팩트 1줄","핵심 팩트 1줄"],"scout_comment":"공신력 및 관전 포인트 1~2문장","hashtags":"#해외축구 #이적시장 #선수명 #구단명 등 6개"}}"""
+JSON 키(is_single_player_transfer는 true/false 불리언, 나머지 값은 문자열로 채우세요):
+{{"is_single_player_transfer":true,"player_name":"핵심 선수 한글명(단일 선수 1명만)","age_pos":"나이·포지션","from_club":"원소속팀 한글명","to_club":"영입 구단 한글명","fee":"이적료/조건","stage":"확정/오피셜, 협상 임박, 오퍼/협상, 재계약 논의, 관심/링크 중 택1","headline_ko":"블로그·카페 제목용 한 줄 요약","title_alt":"블로그 클릭용 제목 후보 2","summary_points":["핵심 팩트 1줄","핵심 팩트 1줄","핵심 팩트 1줄"],"scout_comment":"공신력 및 관전 포인트 1~2문장","hashtags":"#해외축구 #이적시장 #선수명 #구단명 등 6개"}}
+주의: 기사 하나에 여러 선수의 이적설을 묶어 정리한 종합/가십 기사(Gossip, Roundup 등), 특정 선수 이름이 없는 기사, 단순 인터뷰·잔류 선언·이적 불가 부인 기사는 반드시 "is_single_player_transfer": false 로 설정하세요."""
     res, used, err = call_gemini(api_key, mode, prompt, True)
     if isinstance(res, list) and res and isinstance(res[0], dict): res = res[0]
     if isinstance(res, dict):
@@ -1165,7 +1166,7 @@ def render_blog_thumb(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: d
       <button class="btn" onclick="html2canvas(document.getElementById('{tid}'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='blog_thumb_{card_idx}.png';a.href=c.toDataURL();a.click();}})">🖼️ 블로그 대표 썸네일 PNG 저장</button>
     </body></html>""", height=395, scrolling=False)
 
-# ================= ⚡ 이적 보드 탭 (V8.6.4: 색상 구분 달력 + 카페PNG + 블로그표) =================
+# ================= ⚡ 이적 보드 탭 (V8.6.5: 단일선수 이중필터 + 달력 + 카페PNG + 블로그표) =================
 TRANSFER_BOARD_CSS = """<style>
 .tb-wrap { display: flex; flex-direction: column; gap: 7px; margin-top: 8px; }
 .tb-row { background: #0f172a; border: 1px solid #1e293b; border-radius: 11px; padding: 11px 15px; color: #e2e8f0; transition: border-color 0.15s; }
@@ -1345,11 +1346,41 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
     import calendar
     st.markdown(TRANSFER_BOARD_CSS, unsafe_allow_html=True)
 
-    # 원클릭 주요 루머 5건 일괄 AI 분석 바
-    analyzed_links = {str(r.get("링크") or "").strip() for r in ai_rows} | set(st.session_state.get("ai_reports", {}).keys())
+    ROUNDUP_KW = (
+        "gossip", "paper talk", "round-up", "roundup", "transfer news live",
+        "latest transfer", "transfer rumours", "transfer rumors", "transfer tracker",
+        "transfer window", "wishlist", "summer plans", "january plans", "and more",
+        "who could", "five players", "four players", "three players", "top targets",
+    )
+
+    def _is_roundup_title(title_en: str) -> bool:
+        tl = (title_en or "").lower()
+        if any(k in tl for k in ROUNDUP_KW):
+            return True
+        if tl.count(",") >= 2 or ";" in tl:
+            return True
+        return False
+
+    def _is_valid_single_transfer(ai_res: dict) -> bool:
+        if not isinstance(ai_res, dict):
+            return False
+        if ai_res.get("is_single_player_transfer") is False:
+            return False
+        p_name = s_str(ai_res.get("player_name")).strip()
+        if not p_name or any(k in p_name for k in (",", "/", "·", " 외", "다수", "여러", "미상", "없음", "해당")):
+            return False
+        to_c = s_str(ai_res.get("to_club")).strip()
+        if any(k in to_c for k in ("잔류", "이적 불가", "없음", "해당 없음")):
+            return False
+        return True
+
+    # 원클릭 주요 루머 5건 일괄 AI 분석 바 (종합 가십·다수 선수 기사 사전 제외)
+    skipped_links = st.session_state.setdefault("_batch_skipped_links", set())
+    analyzed_links = {str(r.get("링크") or "").strip() for r in ai_rows} | set(st.session_state.get("ai_reports", {}).keys()) | skipped_links
     candidates = [
         it for it in all_enriched
         if it.get("link") and it["link"].strip() not in analyzed_links
+        and not _is_roundup_title(it.get("title_en", ""))
         and (it.get("tier") == 1 or any(k in str(it.get("stage", "")) for k in ["확정", "오피셜", "임박"]))
     ]
 
@@ -1364,9 +1395,9 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         )
     with b2:
         if candidates:
-            st.caption("아직 분석되지 않은 Tier 1 또는 확정·임박 기사를 최신순으로 최대 5건 연속 분석해 보드와 시트에 자동 등록합니다.")
+            st.caption("단일 선수 이적설(Tier 1 · 확정/임박)만 선별해 최대 5건 자동 분석합니다. 종합 가십·잔류 선언 기사는 자동 제외됩니다.")
         else:
-            st.caption("현재 대기 중인 미분석 주요 루머(Tier 1 / 확정·임박)가 없습니다.")
+            st.caption("현재 대기 중인 미분석 단일 선수 주요 루머가 없습니다.")
 
     if run_batch and candidates:
         if not gemini_key:
@@ -1374,7 +1405,7 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         else:
             targets = candidates[:5]
             prog = st.progress(0, text="일괄 AI 분석 준비 중...")
-            ok_cnt = 0
+            ok_cnt, skip_cnt = 0, 0
             for idx, item in enumerate(targets, start=1):
                 title_short = (item.get("title_ko") or item.get("title_en") or "")[:36]
                 prog.progress(idx / len(targets), text=f"[{idx}/{len(targets)}] 원문 분석 중: {title_short}...")
@@ -1383,15 +1414,22 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
                     ex_meta = f"{inf['method']} ({inf['chars']}자)"
                     ai_res, _ = analyze_article(gemini_key, ai_mode, item, inf["text"], ex_meta)
                     if ai_res:
-                        if is_valid_webhook(gsheet_url):
-                            ai_res["_sheet_saved"] = gsheet_save_ai_report(gsheet_url, item, ai_res)
-                        st.session_state["ai_reports"][item["link"]] = ai_res
-                        ok_cnt += 1
+                        if _is_valid_single_transfer(ai_res):
+                            if is_valid_webhook(gsheet_url):
+                                ai_res["_sheet_saved"] = gsheet_save_ai_report(gsheet_url, item, ai_res)
+                            st.session_state["ai_reports"][item["link"]] = ai_res
+                            ok_cnt += 1
+                        else:
+                            skipped_links.add(item["link"].strip())
+                            skip_cnt += 1
                 except Exception:
                     pass
             prog.empty()
-            st.success(f"✅ {ok_cnt}건 일괄 분석 및 시트 저장 완료!")
-            time.sleep(0.8)
+            msg = f"✅ {ok_cnt}건 보드 등록 완료!"
+            if skip_cnt:
+                msg += f" (종합 가십·비이적 기사 {skip_cnt}건 자동 제외)"
+            st.success(msg)
+            time.sleep(1.0)
             st.rerun()
 
     st.divider()
