@@ -631,16 +631,79 @@ def fetch_article_body_enhanced(url: str, fallback: str = "") -> dict:
     fb_txt = re.sub(r"<[^>]+>", " ", fallback or "").strip()[:2000]
     return {"text": fb_txt, "method": "원문 차단/실패 (RSS 요약 사용)", "real_url": real_url, "ok": False, "chars": len(fb_txt)}
 
+@st.cache_data(ttl=86400, show_spinner=False)
+def resolve_player_current_club(player_name: str, api_key: str, mode: str) -> str:
+    """원소속팀이 미정일 때 선수명으로 현재 소속 구단을 자동 조회"""
+    if not player_name or not api_key:
+        return ""
+    discovered = get_available_models(api_key)
+    flash_first = [m for m in discovered if "lite" not in m.lower()] + [m for m in discovered if "lite" in m.lower()]
+    prompt = (
+        f"축구 선수 '{player_name}'의 현재 소속팀(프로 구단) 한 곳만 한국어 구단명으로 답하세요. "
+        f"설명이나 부가 텍스트 없이 구단명만 출력하세요. (예: 레알 마드리드, 아스널, 파르마) "
+        f"만약 현재 소속팀이 없는 자유계약 신분이면 'FA'라고만 답하세요."
+    )
+    for m in flash_first[:3]:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={api_key.strip()}"
+        try:
+            r = requests.post(
+                url,
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "tools": [{"google_search": {}}],
+                    "generationConfig": {"temperature": 0.1},
+                },
+                timeout=15,
+            )
+            if r.status_code == 200:
+                parts = r.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                ans = "".join(p.get("text", "") for p in parts).strip()
+                ans = re.sub(r"[\"'*.\n].*", "", ans).strip()
+                if ans and len(ans) <= 20 and not any(k in ans for k in ("미정", "미상", "불명", "모릅", "확인", "없습니다")):
+                    return ans
+        except Exception:
+            continue
+
+    try:
+        q_enc = requests.utils.quote(f'"{player_name}" 축구 OR transfer')
+        rss_r = requests.get(f"https://news.google.com/rss/search?q={q_enc}&hl=ko&gl=KR&ceid=KR:ko", headers=HEADERS, timeout=6)
+        if rss_r.status_code == 200:
+            titles = [e.get("title", "") for e in feedparser.parse(rss_r.content).entries[:5]]
+            if titles:
+                fb_prompt = (
+                    f"아래 최신 뉴스 제목들을 참고해 축구 선수 '{player_name}'의 현재 원소속팀 한국어 구단명만 딱 1개 출력하세요. "
+                    f"모르면 빈 문자열만 출력하세요.\n" + "\n".join(titles)
+                )
+                txt, _, _ = call_gemini(api_key, mode, fb_prompt, json_mode=False)
+                if txt:
+                    ans = re.sub(r"[\"'*.\n].*", "", txt).strip()
+                    if ans and len(ans) <= 20 and not any(k in ans for k in ("미정", "미상", "불명", "모릅", "없음")):
+                        return ans
+    except Exception:
+        pass
+    return ""
+
 def analyze_article(api_key: str, mode: str, item: dict, body: str, extract_meta: str = ""):
     prompt = f"""유럽 축구 이적시장 전문 애널리스트로서 아래 기사 원문을 읽고 단일 JSON 객체({{...}})로만 응답하세요.
 언론사: {item['source']} (Tier {item['tier']}) / 원문 제목: {item['title_en']}
 원문 본문: {body if body else '(본문 수집 불가 - 제목 기준 분석)'}
 JSON 키(is_single_player_transfer는 true/false 불리언, 나머지 값은 문자열로 채우세요):
 {{"is_single_player_transfer":true,"player_name":"핵심 선수 한글명(단일 선수 1명만)","age_pos":"나이·포지션","from_club":"원소속팀 한글명","to_club":"영입 구단 한글명","fee":"이적료/조건","stage":"확정/오피셜, 협상 임박, 오퍼/협상, 재계약 논의, 관심/링크 중 택1","headline_ko":"블로그·카페 제목용 한 줄 요약","title_alt":"블로그 클릭용 제목 후보 2","summary_points":["핵심 팩트 1줄","핵심 팩트 1줄","핵심 팩트 1줄"],"scout_comment":"공신력 및 관전 포인트 1~2문장","hashtags":"#해외축구 #이적시장 #선수명 #구단명 등 6개"}}
-주의: 기사 하나에 여러 선수의 이적설을 묶어 정리한 종합/가십 기사(Gossip, Roundup 등), 특정 선수 이름이 없는 기사, 단순 인터뷰·잔류 선언·이적 불가 부인 기사는 반드시 "is_single_player_transfer": false 로 설정하세요."""
+주의: 아래 중 하나라도 해당하면 반드시 "is_single_player_transfer": false 로 설정하세요:
+1) 재계약·계약 연장 논의 기사
+2) 여러 선수의 이적설을 묶어 정리한 종합/가십 기사(Gossip, Roundup 등)
+3) 구체적인 단일 선수 이름이 불명확한 기사
+4) 영입을 추진하는 구체적인 상대 구단이 특정되지 않은 단순 방출·잔류 선언 기사"""
     res, used, err = call_gemini(api_key, mode, prompt, True)
     if isinstance(res, list) and res and isinstance(res[0], dict): res = res[0]
     if isinstance(res, dict):
+        p_name = s_str(res.get("player_name")).strip()
+        f_club = s_str(res.get("from_club")).strip()
+        if p_name and not any(k in p_name for k in ("미상", "불명", "미정", "없음", "선수명")):
+            if not f_club or any(k in f_club for k in ("미정", "미상", "불명", "원소속", "없음", "비공개")):
+                auto_club = resolve_player_current_club(p_name, api_key, mode)
+                if auto_club:
+                    res["from_club"] = auto_club
         res["_used_model"] = used
         res["_extract_meta"] = extract_meta
         res["is_multi"] = False
@@ -1166,7 +1229,7 @@ def render_blog_thumb(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: d
       <button class="btn" onclick="html2canvas(document.getElementById('{tid}'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='blog_thumb_{card_idx}.png';a.href=c.toDataURL();a.click();}})">🖼️ 블로그 대표 썸네일 PNG 저장</button>
     </body></html>""", height=395, scrolling=False)
 
-# ================= ⚡ 이적 보드 탭 (V8.6.5: 단일선수 이중필터 + 달력 + 카페PNG + 블로그표) =================
+# ================= ⚡ 이적 보드 탭 (V8.6.6: 미상·미정·재계약 완전 필터 + 달력 + 카페PNG + 블로그표) =================
 TRANSFER_BOARD_CSS = """<style>
 .tb-wrap { display: flex; flex-direction: column; gap: 7px; margin-top: 8px; }
 .tb-row { background: #0f172a; border: 1px solid #1e293b; border-radius: 11px; padding: 11px 15px; color: #e2e8f0; transition: border-color 0.15s; }
@@ -1231,6 +1294,26 @@ def _club_with_logo_b64(club_name: str, glogos: dict) -> str:
     l_bytes = get_logo_by_name(name, glogos)
     img = f'<img class="tb-logo" src="data:image/png;base64,{base64.b64encode(l_bytes).decode()}" alt="">' if l_bytes else ""
     return f"<span>{s_esc(name)}</span>{img}"
+
+def _is_clean_transfer_fields(player_name: str, from_club: str, to_club: str, stage: str) -> bool:
+    """단일 선수 + 구체적 영입 구단 + 비재계약 여부 엄격 판별"""
+    p = (player_name or "").strip()
+    f_c = (from_club or "").strip()
+    t_c = (to_club or "").strip()
+    stg = (stage or "").strip()
+
+    if any(k in stg for k in ("재계약", "연장", "잔류")):
+        return False
+    if not p or len(p) < 2 or any(k in p for k in (",", "/", "·", " 외", "다수", "여러", "미상", "불명", "미정", "없음", "해당", "선수명", "비공개")):
+        return False
+    if not t_c or len(t_c) < 2 or any(k in t_c for k in (
+        "미정", "미상", "불명", "잔류", "이적 불가", "없음", "해당", "비공개",
+        "영입구단", "영입 구단", "유럽", "사우디", "복수", "다수", "여러", "타 구단", "빅클럽"
+    )):
+        return False
+    if f_c and f_c.replace(" ", "").lower() == t_c.replace(" ", "").lower():
+        return False
+    return True
 
 def render_board_png_export(filtered_items: list, glogos: dict, selected_date: str = ""):
     """카페 업로드용 이적 보드 PNG 이미지 생성기"""
@@ -1346,16 +1429,20 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
     import calendar
     st.markdown(TRANSFER_BOARD_CSS, unsafe_allow_html=True)
 
-    ROUNDUP_KW = (
+    SKIP_TITLE_KW = (
         "gossip", "paper talk", "round-up", "roundup", "transfer news live",
         "latest transfer", "transfer rumours", "transfer rumors", "transfer tracker",
         "transfer window", "wishlist", "summer plans", "january plans", "and more",
         "who could", "five players", "four players", "three players", "top targets",
+        "new deal", "new contract", "contract extension", "extend contract",
+        "contract talks", "staying at", "not for sale", "rules out exit",
     )
 
-    def _is_roundup_title(title_en: str) -> bool:
-        tl = (title_en or "").lower()
-        if any(k in tl for k in ROUNDUP_KW):
+    def _should_skip_title(item: dict) -> bool:
+        if item.get("stage") == "재계약 논의":
+            return True
+        tl = (item.get("title_en") or "").lower()
+        if any(k in tl for k in SKIP_TITLE_KW):
             return True
         if tl.count(",") >= 2 or ";" in tl:
             return True
@@ -1366,21 +1453,20 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
             return False
         if ai_res.get("is_single_player_transfer") is False:
             return False
-        p_name = s_str(ai_res.get("player_name")).strip()
-        if not p_name or any(k in p_name for k in (",", "/", "·", " 외", "다수", "여러", "미상", "없음", "해당")):
-            return False
-        to_c = s_str(ai_res.get("to_club")).strip()
-        if any(k in to_c for k in ("잔류", "이적 불가", "없음", "해당 없음")):
-            return False
-        return True
+        return _is_clean_transfer_fields(
+            s_str(ai_res.get("player_name")),
+            s_str(ai_res.get("from_club")),
+            s_str(ai_res.get("to_club")),
+            s_str(ai_res.get("stage")),
+        )
 
-    # 원클릭 주요 루머 5건 일괄 AI 분석 바 (종합 가십·다수 선수 기사 사전 제외)
+    # 원클릭 주요 루머 5건 일괄 AI 분석 바 (종합 가십·재계약·비이적 기사 사전 제외)
     skipped_links = st.session_state.setdefault("_batch_skipped_links", set())
     analyzed_links = {str(r.get("링크") or "").strip() for r in ai_rows} | set(st.session_state.get("ai_reports", {}).keys()) | skipped_links
     candidates = [
         it for it in all_enriched
         if it.get("link") and it["link"].strip() not in analyzed_links
-        and not _is_roundup_title(it.get("title_en", ""))
+        and not _should_skip_title(it)
         and (it.get("tier") == 1 or any(k in str(it.get("stage", "")) for k in ["확정", "오피셜", "임박"]))
     ]
 
@@ -1395,9 +1481,9 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         )
     with b2:
         if candidates:
-            st.caption("단일 선수 이적설(Tier 1 · 확정/임박)만 선별해 최대 5건 자동 분석합니다. 종합 가십·잔류 선언 기사는 자동 제외됩니다.")
+            st.caption("단일 선수 실제 이적설만 최대 5건 자동 분석합니다. (재계약·선수 미상·영입 구단 미정 자동 제외 + 원소속팀 자동 검색)")
         else:
-            st.caption("현재 대기 중인 미분석 단일 선수 주요 루머가 없습니다.")
+            st.caption("현재 대기 중인 미분석 단일 선수 주요 이적설이 없습니다.")
 
     if run_batch and candidates:
         if not gemini_key:
@@ -1427,7 +1513,7 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
             prog.empty()
             msg = f"✅ {ok_cnt}건 보드 등록 완료!"
             if skip_cnt:
-                msg += f" (종합 가십·비이적 기사 {skip_cnt}건 자동 제외)"
+                msg += f" (재계약·미상·구단 미정·가십 {skip_cnt}건 자동 제외)"
             st.success(msg)
             time.sleep(1.0)
             st.rerun()
@@ -1438,9 +1524,22 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         st.info("아직 `AI분석` 시트에 저장된 데이터가 없습니다. 위의 **[🚀 주요 루머 5건 일괄 AI 분석]** 버튼을 누르거나 메인 탭에서 개별 기사를 AI 분석하면 여기에 보드가 자동으로 채워집니다.")
         return
 
+    hide_invalid = st.checkbox(
+        "🧹 선수 미상 · 영입 구단 미정 · 재계약 항목 자동 숨김 (기존 시트 데이터 정리용)",
+        value=True,
+        key="tb_hide_invalid",
+    )
+
+    visible_rows = [
+        rep for rep in ai_rows
+        if (not hide_invalid) or _is_clean_transfer_fields(
+            rep.get("선수명", ""), rep.get("원소속", ""), rep.get("영입구단", ""), rep.get("진행단계", "")
+        )
+    ]
+
     # 날짜별 건수 집계 및 달력 상태 초기화
     date_counts = Counter()
-    for rep in ai_rows:
+    for rep in visible_rows:
         d10 = (rep.get("저장시각") or "")[:10]
         if len(d10) == 10 and d10[4] == "-" and d10[7] == "-":
             date_counts[d10] += 1
@@ -1452,7 +1551,7 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
     sel_date = st.session_state["tb_selected_date"]
 
     # 📅 색상 구분 인터랙티브 달력
-    cal_title = f"📅 날짜별 이적 달력 — 현재 선택: {sel_date} ({date_counts.get(sel_date, 0)}건)" if sel_date else f"📅 날짜별 이적 달력 — 전체 날짜 보기 ({len(ai_rows)}건 · 초록색 날짜 클릭)"
+    cal_title = f"📅 날짜별 이적 달력 — 현재 선택: {sel_date} ({date_counts.get(sel_date, 0)}건)" if sel_date else f"📅 날짜별 이적 달력 — 전체 날짜 보기 ({len(visible_rows)}건 · 초록색 날짜 클릭)"
     with st.expander(cal_title, expanded=False):
         cy, cm = st.session_state["tb_cal_year"], st.session_state["tb_cal_month"]
         nav1, nav2, nav3, nav4 = st.columns([0.8, 1.6, 0.8, 1.4])
@@ -1477,7 +1576,6 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
                 st.session_state["tb_selected_date"] = ""
                 st.rerun()
 
-        # 요일 헤더
         day_cols = st.columns(7)
         for idx_w, wd in enumerate(["일", "월", "화", "수", "목", "금", "토"]):
             clr = "#f87171" if idx_w == 0 else ("#60a5fa" if idx_w == 6 else "#94a3b8")
@@ -1509,11 +1607,11 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
     with c3:
         q = st.text_input("선수 / 구단 검색", placeholder="예: 알라바, 바디, 레알...", key="tb_query").strip().lower()
     with c4:
-        st.metric("선택 건수", f"{date_counts.get(sel_date, 0)}건" if sel_date else f"{len(ai_rows)}건")
+        st.metric("선택 건수", f"{date_counts.get(sel_date, 0)}건" if sel_date else f"{len(visible_rows)}건")
 
     rows_html = []
     filtered_items = []
-    for rep in ai_rows:
+    for rep in visible_rows:
         player = rep.get("선수명") or "선수 미상"
         from_c = rep.get("원소속") or "미정"
         to_c = rep.get("영입구단") or "미정"
