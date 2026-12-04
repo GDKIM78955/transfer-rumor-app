@@ -1165,7 +1165,7 @@ def render_blog_thumb(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: d
       <button class="btn" onclick="html2canvas(document.getElementById('{tid}'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='blog_thumb_{card_idx}.png';a.href=c.toDataURL();a.click();}})">🖼️ 블로그 대표 썸네일 PNG 저장</button>
     </body></html>""", height=395, scrolling=False)
 
-# ================= ⚡ 이적 보드 탭 (V8.6.1 수정 + 카페PNG + 블로그표) =================
+# ================= ⚡ 이적 보드 탭 (V8.6.4: 색상 구분 달력 + 카페PNG + 블로그표) =================
 TRANSFER_BOARD_CSS = """<style>
 .tb-wrap { display: flex; flex-direction: column; gap: 7px; margin-top: 8px; }
 .tb-row { background: #0f172a; border: 1px solid #1e293b; border-radius: 11px; padding: 11px 15px; color: #e2e8f0; transition: border-color 0.15s; }
@@ -1231,9 +1231,9 @@ def _club_with_logo_b64(club_name: str, glogos: dict) -> str:
     img = f'<img class="tb-logo" src="data:image/png;base64,{base64.b64encode(l_bytes).decode()}" alt="">' if l_bytes else ""
     return f"<span>{s_esc(name)}</span>{img}"
 
-def render_board_png_export(filtered_items: list, glogos: dict):
+def render_board_png_export(filtered_items: list, glogos: dict, selected_date: str = ""):
     """카페 업로드용 이적 보드 PNG 이미지 생성기"""
-    today_str = datetime.now(KST).strftime("%Y.%m.%d")
+    date_lbl = selected_date.replace("-", ".") if selected_date else datetime.now(KST).strftime("%Y.%m.%d")
     rows_png = []
     for it in filtered_items[:12]:
         rows_png.append(
@@ -1270,16 +1270,19 @@ def render_board_png_export(filtered_items: list, glogos: dict):
       <div id="cafe-board" class="board">
         <div class="b-hdr">
           <div class="b-ttl">⚽ 유럽 축구 이적시장 핵심 현황판</div>
-          <div class="b-sub">{today_str} 기준 · {len(rows_png)}건</div>
+          <div class="b-sub">{date_lbl} 기준 · {len(rows_png)}건</div>
         </div>
         {"".join(rows_png)}
       </div>
-      <button class="btn" onclick="html2canvas(document.getElementById('cafe-board'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='transfer_board_{today_str}.png';a.href=c.toDataURL();a.click();}})">📸 카페용 이적 보드 PNG 저장</button>
+      <button class="btn" onclick="html2canvas(document.getElementById('cafe-board'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='transfer_board_{date_lbl}.png';a.href=c.toDataURL();a.click();}})">📸 카페용 이적 보드 PNG 저장</button>
     </body></html>""", height=h_est, scrolling=True)
 
-def render_board_blog_table(filtered_items: list):
+def render_board_blog_table(filtered_items: list, selected_date: str = ""):
     """네이버 블로그·티스토리 저품질 방지용 깔끔한 표 (외부 링크 스팸 제거 + 자연어 서론/마무리)"""
-    today_kr = datetime.now(KST).strftime("%Y년 %m월 %d일")
+    if selected_date and len(selected_date) == 10:
+        date_kr = f"{selected_date[:4]}년 {int(selected_date[5:7])}월 {int(selected_date[8:10])}일"
+    else:
+        date_kr = datetime.now(KST).strftime("%Y년 %m월 %d일")
     trs = []
     for it in filtered_items[:15]:
         trs.append(
@@ -1305,7 +1308,7 @@ def render_board_blog_table(filtered_items: list):
       .msg{{margin-left:10px;font-size:12px;color:#10b981;font-weight:700;}}
     </style></head><body>
       <div id="board-blog-wrap" class="wrap">
-        <p style="font-size:14px;line-height:1.7;margin:0 0 12px 0;">{today_kr} 기준 유럽 축구 이적시장에서 공신력 있는 현지 매체들이 주목하고 있는 주요 이적 동향 {len(trs)}건을 한눈에 보기 쉽게 정리해 보았습니다. 각 선수의 진행 단계와 조건을 아래 표로 먼저 확인해 보세요.</p>
+        <p style="font-size:14px;line-height:1.7;margin:0 0 12px 0;">{date_kr} 기준 유럽 축구 이적시장에서 공신력 있는 현지 매체들이 주목하고 있는 주요 이적 동향 {len(trs)}건을 한눈에 보기 쉽게 정리해 보았습니다. 각 선수의 진행 단계와 조건을 아래 표로 먼저 확인해 보세요.</p>
         <table style="width:100%;border-collapse:collapse;font-size:13px;margin:10px 0 16px 0;border:1px solid #cbd5e1;">
           <thead>
             <tr style="background:#f1f5f9;">
@@ -1339,6 +1342,7 @@ def render_board_blog_table(filtered_items: list):
     </body></html>""", height=520, scrolling=True)
 
 def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, gemini_key: str, ai_mode: str, gsheet_url: str):
+    import calendar
     st.markdown(TRANSFER_BOARD_CSS, unsafe_allow_html=True)
 
     # 원클릭 주요 루머 5건 일괄 AI 분석 바
@@ -1396,6 +1400,69 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         st.info("아직 `AI분석` 시트에 저장된 데이터가 없습니다. 위의 **[🚀 주요 루머 5건 일괄 AI 분석]** 버튼을 누르거나 메인 탭에서 개별 기사를 AI 분석하면 여기에 보드가 자동으로 채워집니다.")
         return
 
+    # 날짜별 건수 집계 및 달력 상태 초기화
+    date_counts = Counter()
+    for rep in ai_rows:
+        d10 = (rep.get("저장시각") or "")[:10]
+        if len(d10) == 10 and d10[4] == "-" and d10[7] == "-":
+            date_counts[d10] += 1
+
+    now_kst = datetime.now(KST)
+    st.session_state.setdefault("tb_cal_year", now_kst.year)
+    st.session_state.setdefault("tb_cal_month", now_kst.month)
+    st.session_state.setdefault("tb_selected_date", "")
+    sel_date = st.session_state["tb_selected_date"]
+
+    # 📅 색상 구분 인터랙티브 달력
+    cal_title = f"📅 날짜별 이적 달력 — 현재 선택: {sel_date} ({date_counts.get(sel_date, 0)}건)" if sel_date else f"📅 날짜별 이적 달력 — 전체 날짜 보기 ({len(ai_rows)}건 · 초록색 날짜 클릭)"
+    with st.expander(cal_title, expanded=False):
+        cy, cm = st.session_state["tb_cal_year"], st.session_state["tb_cal_month"]
+        nav1, nav2, nav3, nav4 = st.columns([0.8, 1.6, 0.8, 1.4])
+        with nav1:
+            if st.button("◀ 이전 달", key="tb_prev_m", use_container_width=True):
+                if cm == 1:
+                    st.session_state["tb_cal_year"], st.session_state["tb_cal_month"] = cy - 1, 12
+                else:
+                    st.session_state["tb_cal_month"] = cm - 1
+                st.rerun()
+        with nav2:
+            st.markdown(f"<div style='text-align:center;font-size:1.1rem;font-weight:800;padding-top:6px;'>{cy}년 {cm}월</div>", unsafe_allow_html=True)
+        with nav3:
+            if st.button("다음 달 ▶", key="tb_next_m", use_container_width=True):
+                if cm == 12:
+                    st.session_state["tb_cal_year"], st.session_state["tb_cal_month"] = cy + 1, 1
+                else:
+                    st.session_state["tb_cal_month"] = cm + 1
+                st.rerun()
+        with nav4:
+            if st.button("🔄 전체 날짜 보기", key="tb_all_dates", type="primary" if not sel_date else "secondary", use_container_width=True):
+                st.session_state["tb_selected_date"] = ""
+                st.rerun()
+
+        # 요일 헤더
+        day_cols = st.columns(7)
+        for idx_w, wd in enumerate(["일", "월", "화", "수", "목", "금", "토"]):
+            clr = "#f87171" if idx_w == 0 else ("#60a5fa" if idx_w == 6 else "#94a3b8")
+            day_cols[idx_w].markdown(f"<div style='text-align:center;font-size:12px;font-weight:800;color:{clr};'>{wd}</div>", unsafe_allow_html=True)
+
+        cal_obj = calendar.Calendar(firstweekday=6)
+        for week in cal_obj.monthdayscalendar(cy, cm):
+            w_cols = st.columns(7)
+            for i_d, d_num in enumerate(week):
+                if d_num == 0:
+                    w_cols[i_d].write("")
+                else:
+                    d_str = f"{cy:04d}-{cm:02d}-{d_num:02d}"
+                    cnt = date_counts.get(d_str, 0)
+                    is_sel = (sel_date == d_str)
+                    if cnt > 0:
+                        lbl = f"📌 {d_num} ({cnt})" if is_sel else f"🟢 {d_num} ({cnt})"
+                        if w_cols[i_d].button(lbl, key=f"tb_d_{d_str}", type="primary" if is_sel else "secondary", use_container_width=True):
+                            st.session_state["tb_selected_date"] = "" if is_sel else d_str
+                            st.rerun()
+                    else:
+                        w_cols[i_d].button(f"{d_num}", key=f"tb_d_{d_str}", disabled=True, use_container_width=True)
+
     c1, c2, c3, c4 = st.columns([1.15, 1.1, 1.75, 0.8])
     with c1:
         stage_opt = st.selectbox("진행 단계", ["전체", "오피셜", "이적 임박", "협상 중", "관심 / 링크"], key="tb_stage")
@@ -1404,7 +1471,7 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
     with c3:
         q = st.text_input("선수 / 구단 검색", placeholder="예: 알라바, 바디, 레알...", key="tb_query").strip().lower()
     with c4:
-        st.metric("보드 등록", f"{len(ai_rows)}건")
+        st.metric("선택 건수", f"{date_counts.get(sel_date, 0)}건" if sel_date else f"{len(ai_rows)}건")
 
     rows_html = []
     filtered_items = []
@@ -1420,6 +1487,8 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         link = rep.get("링크") or ""
         league = _detect_league(from_c, to_c)
 
+        if sel_date and saved_at != sel_date:
+            continue
         if stage_opt != "전체":
             if stage_opt == "오피셜" and not any(k in stage for k in ["확정", "오피셜"]): continue
             elif stage_opt == "이적 임박" and not any(k in stage for k in ["임박", "합의"]): continue
@@ -1480,9 +1549,9 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         st.write("")
         ex_cafe, ex_blog = st.tabs(["🎨 카페용 보드 이미지 (PNG 저장)", "📝 블로그용 저품질 방지 표 (복붙용)"])
         with ex_cafe:
-            render_board_png_export(filtered_items, glogos)
+            render_board_png_export(filtered_items, glogos, sel_date)
         with ex_blog:
-            render_board_blog_table(filtered_items)
+            render_board_blog_table(filtered_items, sel_date)
 
 # ==================== PART 2 끝 (아래 줄에 PART 3 붙여넣기) ====================
 # ==================== PART 3 시작 (맨 앞 공백 없이 붙여넣기) ====================
