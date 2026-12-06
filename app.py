@@ -12,7 +12,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V8.8", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V8.9", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 DEFAULT_GSHEET_WEBHOOK = "https://script.google.com/macros/s/AKfycbygPm4utXrNGpeDv1waZsaOuaNnS-NFznvre-1PO4wgWCvL1jXd9Ze87ZjuMPyW4uPw/exec"
@@ -75,6 +75,139 @@ SPECIAL_CLAUSE_RULES = [
     ("바이아웃", ("release clause", "buyout clause", "buy-out clause", "바이아웃", "방출 조항", "해지 조항")),
 ]
 
+# 주요 에이전시 ↔ 우호 구단 파이프라인 사전 (V8.9 에이전트 커넥션 전용)
+AGENT_PIPELINE_DB = [
+    {
+        "name": "Gestifute (조르제 멘데스)",
+        "aliases": ("gestifute", "mendes", "멘데스", "게스티푸테", "제스티푸테"),
+        "clubs": ("울버햄튼", "PSG", "바르셀로나", "아틀레티코", "AC밀란", "유벤투스", "포르투", "벤피카", "노팅엄"),
+        "note": "조르제 멘데스 사단(Gestifute) 소속 선수들의 이적 전례가 많은 대표 우호 파이프라인 구단입니다.",
+    },
+    {
+        "name": "CAA Base",
+        "aliases": ("caa base", "base soccer", "caa베이스", "베이스"),
+        "clubs": ("토트넘", "첼시", "뉴캐슬", "노팅엄", "에버튼", "풀럼", "아스톤빌라"),
+        "note": "CAA Base 소속 선수들의 영입·협상 비중이 매우 높은 핵심 우호 구단입니다.",
+    },
+    {
+        "name": "CAA Stellar",
+        "aliases": ("caa stellar", "stellar", "스텔라"),
+        "clubs": ("아스널", "맨시티", "리버풀", "첼시", "레알마드리드", "아스톤빌라", "웨스트햄", "에버튼"),
+        "note": "유럽 대형 에이전시 CAA Stellar가 다수의 빅딜을 성사시켜 온 주요 거래 구단입니다.",
+    },
+    {
+        "name": "ROOF",
+        "aliases": ("roof", "루프"),
+        "clubs": ("바이에른뮌헨", "리버풀", "아스널", "첼시", "도르트문트", "레버쿠젠", "웨스트햄"),
+        "note": "분데스리가·EPL 빅클럽과 거래가 잦은 ROOF 에이전시의 핵심 연결 구단입니다.",
+    },
+    {
+        "name": "Wasserman",
+        "aliases": ("wasserman", "와서먼", "바서만"),
+        "clubs": ("맨시티", "아스널", "리버풀", "레알마드리드", "도르트문트", "아스톤빌라", "브라이튼"),
+        "note": "EPL·라리가 빅클럽 대형 이적 중개 이력이 풍부한 Wasserman의 우호 거래 구단입니다.",
+    },
+    {
+        "name": "SEG (Sports Entertainment Group)",
+        "aliases": ("sports entertainment group", "seg"),
+        "clubs": ("맨유", "리버풀", "아약스", "PSV", "페예노르트", "아탈란타"),
+        "note": "네덜란드·EPL 라인(특히 맨유·리버풀) 이적 성사 비중이 높은 SEG 에이전시 파이프라인입니다.",
+    },
+    {
+        "name": "Team Raiola / Rafaela Pimenta",
+        "aliases": ("pimenta", "피멘타", "raiola", "라이올라"),
+        "clubs": ("맨시티", "PSG", "유벤투스", "AC밀란", "인터밀란", "바이에른뮌헨", "도르트문트", "맨유"),
+        "note": "하파엘라 피멘타(구 라이올라 사단)의 직통 협상 채널이 구축된 주요 빅클럽입니다.",
+    },
+    {
+        "name": "Unique Sports Group",
+        "aliases": ("unique sports", "유니크 스포츠", "usg"),
+        "clubs": ("뉴캐슬", "크리스탈팰리스", "첼시", "맨유", "웨스트햄", "본머스", "브렌트포드"),
+        "note": "잉글랜드 EPL 구단과 선수 공급 거래가 활발한 Unique Sports Group 파이프라인입니다.",
+    },
+    {
+        "name": "Epic Sports (알리 바라트)",
+        "aliases": ("epic sports", "ali barat", "알리 바라트", "에픽 스포츠"),
+        "clubs": ("첼시", "아스널", "유벤투스", "바이에른뮌헨"),
+        "note": "최근 첼시 등 빅클럽 대형 영입을 잇달아 중개한 알리 바라트(Epic Sports) 라인입니다.",
+    },
+    {
+        "name": "Sports360",
+        "aliases": ("sports360", "스포츠360", "volker struth"),
+        "clubs": ("바이에른뮌헨", "레알마드리드", "도르트문트", "레버쿠젠", "라이프치히"),
+        "note": "분데스리가 주요 구단 및 레알마드리드와 오랜 협력 관계를 유지하는 Sports360 소속입니다.",
+    },
+    {
+        "name": "Gol International (피니 자하비)",
+        "aliases": ("zahavi", "자하비", "gol international"),
+        "clubs": ("바이에른뮌헨", "바르셀로나", "첼시", "PSG", "토트넘"),
+        "note": "슈퍼 에이전트 피니 자하비가 핵심 협상 창구로 다수의 빅딜을 성사시킨 구단입니다.",
+    },
+    {
+        "name": "Sports Invest (키아 주라브치안)",
+        "aliases": ("joorabchian", "주라브치안", "sports invest"),
+        "clubs": ("아스널", "첼시", "아스톤빌라", "노팅엄", "에버튼"),
+        "note": "키아 주라브치안 사단이 여러 차례 선수 영입을 중개해 온 우호 구단입니다.",
+    },
+    {
+        "name": "Niagara Sports",
+        "aliases": ("niagara", "니아그라", "나이아가라"),
+        "clubs": ("바르셀로나", "아틀레티코", "레알마드리드", "라이프치히", "AC밀란"),
+        "note": "스페인 빅클럽과 직결된 협상 이력이 많은 Niagara Sports 라인입니다.",
+    },
+    {
+        "name": "Bertolucci Sports",
+        "aliases": ("bertolucci", "베르톨루치"),
+        "clubs": ("아스널", "첼시", "PSG", "레알마드리드", "노팅엄"),
+        "note": "브라질 특급 자원들의 EPL·PSG 이적을 주로 중개하는 Bertolucci Sports 파이프라인입니다.",
+    },
+]
+
+# 중소·셀링 리그 구단 사전 (🚀 중소리그 ➔ 빅5 입성 자동 판별용)
+SELLING_LEAGUE_MAP = {
+    # 포르투갈
+    "스포르팅": "포르투갈", "벤피카": "포르투갈", "포르투": "포르투갈", "브라가": "포르투갈",
+    "기마랑이스": "포르투갈", "비토리아": "포르투갈", "파말리캉": "포르투갈", "질비센트": "포르투갈",
+    # 네덜란드
+    "아약스": "네덜란드", "PSV": "네덜란드", "에인트호번": "네덜란드", "페예노르트": "네덜란드",
+    "AZ알크마르": "네덜란드", "알크마르": "네덜란드", "트벤테": "네덜란드", "위트레흐트": "네덜란드", "헤이렌베인": "네덜란드",
+    # 벨기에
+    "클럽브뤼허": "벨기에", "브뤼허": "벨기에", "안데를레흐트": "벨기에", "헹크": "벨기에",
+    "생질루아즈": "벨기에", "위니옹": "벨기에", "헨트": "벨기에", "앤트워프": "벨기에", "스탕다르": "벨기에",
+    # 스코틀랜드
+    "셀틱": "스코틀랜드", "레인저스": "스코틀랜드", "애버딘": "스코틀랜드", "하츠": "스코틀랜드", "히버니언": "스코틀랜드",
+    # 튀르키예
+    "페네르바체": "튀르키예", "갈라타사라이": "튀르키예", "베식타스": "튀르키예", "트라브존스포르": "튀르키예", "바샥셰히르": "튀르키예",
+    # 잉글랜드 2부 챔피언십
+    "미들즈브러": "챔피언십", "코번트리": "챔피언십", "셰필드": "챔피언십", "노리치": "챔피언십",
+    "왓포드": "챔피언십", "웨스트브롬": "챔피언십", "사우샘프턴": "챔피언십", "입스위치": "챔피언십",
+    "블랙번": "챔피언십", "스토크": "챔피언십", "헐시티": "챔피언십", "브리스톨": "챔피언십",
+    "QPR": "챔피언십", "퀸즈파크": "챔피언십", "더비": "챔피언십", "밀월": "챔피언십", "포츠머스": "챔피언십",
+    # 오스트리아·스위스
+    "잘츠부르크": "오스트리아", "슈투름그라츠": "오스트리아", "라피드빈": "오스트리아",
+    "영보이즈": "스위스", "바젤": "스위스", "취리히": "스위스", "루가노": "스위스", "세르베트": "스위스",
+    # 북유럽
+    "코펜하겐": "덴마크", "미트윌란": "덴마크", "노르셸란": "덴마크", "브뢴비": "덴마크",
+    "보되/글림트": "노르웨이", "보되글림트": "노르웨이", "몰데": "노르웨이", "로센보르그": "노르웨이",
+    "말뫼": "스웨덴", "유르고르덴": "스웨덴", "AIK": "스웨덴",
+    # 그리스·동유럽
+    "올림피아코스": "그리스", "PAOK": "그리스", "파나티나이코스": "그리스", "AEK아테네": "그리스",
+    "디나모자그레브": "크로아티아", "자그레브": "크로아티아", "하이두크": "크로아티아",
+    "샤흐타르": "우크라이나", "디나모키이우": "우크라이나",
+    "슬라비아프라하": "체코", "스파르타프라하": "체코", "즈베즈다": "세르비아", "페렌츠바로시": "헝가리",
+    # 남미
+    "플라멩구": "브라질", "팔메이라스": "브라질", "상파울루": "브라질", "보타포구": "브라질",
+    "코린치안스": "브라질", "산투스": "브라질", "플루미넨시": "브라질", "그레미우": "브라질",
+    "인테르나시오날": "브라질", "바스쿠다가마": "브라질", "아틀레치쿠미네이루": "브라질", "크루제이루": "브라질",
+    "리버플레이트": "아르헨티나", "보카주니어스": "아르헨티나", "라싱": "아르헨티나", "벨레스": "아르헨티나", "인데펜디엔테": "아르헨티나",
+    "페냐롤": "우루과이", "나시오날": "우루과이",
+    # 아시아·MLS·사우디
+    "FC서울": "K리그", "울산": "K리그", "전북": "K리그", "포항": "K리그", "강원": "K리그", "대전": "K리그", "광주": "K리그",
+    "가와사키": "J리그", "요코하마": "J리그", "우라와": "J리그", "가시마": "J리그", "비셀고베": "J리그",
+    "인터마이애미": "MLS", "LAFC": "MLS", "애틀랜타": "MLS", "콜럼버스": "MLS", "시카고": "MLS",
+    "알힐랄": "사우디", "알나스르": "사우디", "알이티하드": "사우디", "알아흘리": "사우디",
+}
+
 st.markdown("""
 <style>
 .block-container { padding-top: 1.3rem; padding-bottom: 2rem; }
@@ -93,6 +226,8 @@ st.markdown("""
 .badge-stage { background: rgba(6,182,212,0.15); color: #06b6d4; border-radius: 6px; padding: 2px 8px; font-weight: 700; }
 .badge-deny { background: rgba(239,68,68,0.2); color: #f87171; border: 1px solid rgba(239,68,68,0.5); border-radius: 6px; padding: 2px 8px; font-weight: 800; }
 .badge-clause { background: rgba(168,85,247,0.18); color: #d8b4fe; border: 1px solid rgba(168,85,247,0.45); border-radius: 6px; padding: 2px 7px; font-weight: 700; font-size: 0.75rem; }
+.badge-u21 { background: rgba(250,204,21,0.18); color: #facc15; border: 1px solid rgba(250,204,21,0.45); border-radius: 6px; padding: 2px 7px; font-weight: 800; font-size: 0.75rem; }
+.badge-stepup { background: rgba(16,185,129,0.2); color: #34d399; border: 1px solid rgba(16,185,129,0.45); border-radius: 6px; padding: 2px 7px; font-weight: 800; font-size: 0.75rem; }
 .badge-hot { background: rgba(249,115,22,0.18); color: #fb923c; border: 1px solid rgba(249,115,22,0.45); border-radius: 6px; padding: 2px 8px; font-weight: 800; }
 .badge-up { background: rgba(236,72,153,0.18); color: #f472b6; border: 1px solid rgba(236,72,153,0.45); border-radius: 6px; padding: 2px 8px; font-weight: 800; }
 .badge-ai { background: rgba(14,165,233,0.18); color: #38bdf8; border: 1px solid rgba(14,165,233,0.45); border-radius: 6px; padding: 2px 8px; font-weight: 800; }
@@ -195,6 +330,59 @@ def extract_special_clauses(text: str, ai_clauses=None) -> list:
         if any(k in tl for k in kws) and lbl not in found:
             found.append(lbl)
     return found
+
+def extract_u21_info(age_pos_text: str):
+    """나이·포지션 텍스트에서 21세 이하(U-21) 유망주 여부 판별"""
+    txt = s_str(age_pos_text)
+    if not txt:
+        return False, None
+    m = re.search(r"(?:^|\D)(1[5-9]|2[0-9]|3[0-9]|4[0-5])(?:\s*세|\s*살|\s*yo|\b)", txt, re.I)
+    if m:
+        age = int(m.group(1))
+        return (15 <= age <= 21), age
+    return False, None
+
+def detect_minor_to_big5(from_club: str, to_club: str):
+    """중소·셀링 리그 ➔ 유럽 5대 빅리그 입성 여부 판별"""
+    fc = re.sub(r"\s+", "", s_str(from_club)).lower()
+    tc = re.sub(r"\s+", "", s_str(to_club)).lower()
+    if not fc or not tc:
+        return False, "", ""
+
+    to_big5 = ""
+    for club, lg in CLUB_LEAGUE_MAP.items():
+        if re.sub(r"\s+", "", club).lower() in tc:
+            to_big5 = lg
+            break
+    if not to_big5:
+        return False, "", ""
+
+    # 원소속팀이 이미 빅5 리그라면 제외
+    for club in CLUB_LEAGUE_MAP:
+        if re.sub(r"\s+", "", club).lower() in fc:
+            return False, "", ""
+
+    from_minor = ""
+    for club, lg in SELLING_LEAGUE_MAP.items():
+        if re.sub(r"\s+", "", club).lower() in fc:
+            from_minor = lg
+            break
+    if from_minor:
+        return True, from_minor, to_big5
+    return False, "", ""
+
+def match_agent_pipeline(agency_text: str, to_club: str):
+    """에이전시명 표준화 및 주요 에이전시 ↔ 영입 구단 우호 파이프라인 판별"""
+    ag = s_str(agency_text).strip()
+    if not ag or any(k in ag for k in ("미상", "불명", "없음", "비공개", "확인 불가", "모름", "해당")):
+        return "", ""
+    ag_low = ag.lower()
+    tc_norm = re.sub(r"\s+", "", s_str(to_club)).lower()
+    for entry in AGENT_PIPELINE_DB:
+        if any(al in ag_low for al in entry["aliases"]):
+            is_pipe = any(re.sub(r"\s+", "", c).lower() in tc_norm for c in entry["clubs"]) if tc_norm else False
+            return entry["name"], (entry["note"] if is_pipe else "")
+    return ag, ""
 
 def calc_transfer_probability(tier_num: int, stage: str, multi_cnt: int = 1, span_days: int = 1):
     """티어·진행단계·동시보도 매체 수·지속 기간 기반 이적 성사 확률(%) 자동 계산"""
@@ -423,13 +611,13 @@ CLUB_LEAGUE_MAP = {
     "브라이튼": "EPL", "에버튼": "EPL", "풀럼": "EPL", "크리스탈팰리스": "EPL", "브렌트포드": "EPL",
     "울버햄튼": "EPL", "노팅엄": "EPL", "본머스": "EPL", "번리": "EPL", "리즈": "EPL", "레스터": "EPL", "선덜랜드": "EPL",
     "레알마드리드": "라리가", "레알 마드리드": "라리가", "바르셀로나": "라리가", "아틀레티코": "라리가",
-    "세비야": "라리가", "빌바오": "라리가", "소시에다드": "라리가", "베티스": "라리가", "비야레알": "라리가",
+    "세비야": "라리가", "빌바오": "라리가", "소시에다드": "라리가", "베티스": "라리가", "비야레알": "라리가", "발렌시아": "라리가", "지로나": "라리가",
     "유벤투스": "세리에A", "AC밀란": "세리에A", "AC 밀란": "세리에A", "인터밀란": "세리에A", "인테르": "세리에A",
     "나폴리": "세리에A", "AS로마": "세리에A", "로마": "세리에A", "라치오": "세리에A", "아탈란타": "세리에A",
-    "파르마": "세리에A", "우디네세": "세리에A", "피오렌티나": "세리에A",
+    "파르마": "세리에A", "우디네세": "세리에A", "피오렌티나": "세리에A", "볼로냐": "세리에A", "토리노": "세리에A",
     "바이에른뮌헨": "분데스리가", "바이에른": "분데스리가", "뮌헨": "분데스리가", "도르트문트": "분데스리가",
-    "레버쿠젠": "분데스리가", "라이프치히": "분데스리가", "프랑크푸르트": "분데스리가", "슈투트가르트": "분데스리가",
-    "PSG": "리그1", "파리생제르맹": "리그1", "마르세유": "리그1", "리옹": "리그1", "모나코": "리그1", "릴": "리그1",
+    "레버쿠젠": "분데스리가", "라이프치히": "분데스리가", "프랑크푸르트": "분데스리가", "슈투트가르트": "분데스리가", "볼프스부르크": "분데스리가",
+    "PSG": "리그1", "파리생제르맹": "리그1", "마르세유": "리그1", "리옹": "리그1", "모나코": "리그1", "릴": "리그1", "니스": "리그1", "렌": "리그1",
 }
 
 STRICT_PHRASES = [
@@ -938,14 +1126,71 @@ def resolve_player_current_club(player_name: str, api_key: str, mode: str) -> st
         pass
     return ""
 
+@st.cache_data(ttl=86400, show_spinner=False)
+def resolve_player_agency(player_name: str, api_key: str) -> str:
+    """선수의 실제 소속 축구 에이전시(또는 대표 에이전트) 자동 조회 (추측 금지)"""
+    if not player_name or not api_key:
+        return ""
+    discovered = get_available_models(api_key)
+    flash_first = [m for m in discovered if "lite" not in m.lower()] + [m for m in discovered if "lite" in m.lower()]
+    prompt = (
+        f"축구 선수 '{player_name}'의 현재 소속 에이전시(Player Agency, Transfermarkt 기준) 이름 하나만 짧게 답하세요. "
+        f"(예: Gestifute, CAA Base, CAA Stellar, ROOF, Wasserman, SEG, Unique Sports Group) "
+        f"확실히 확인되지 않거나 가족/개인 에이전트면 반드시 'NONE'이라고만 출력하세요. 절대 추측하지 마세요."
+    )
+    for m in flash_first[:2]:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={api_key.strip()}"
+        try:
+            r = requests.post(
+                url,
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "tools": [{"google_search": {}}],
+                    "generationConfig": {"temperature": 0.05},
+                },
+                timeout=14,
+            )
+            if r.status_code == 200:
+                parts = r.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                ans = "".join(p.get("text", "") for p in parts).strip()
+                ans = re.sub(r"[\"'*.\n].*", "", ans).strip()
+                if not ans or ans.upper() == "NONE" or len(ans) > 36:
+                    return ""
+                if any(k in ans.lower() for k in ("미상", "불명", "없음", "모름", "확인", "unknown", "none", "family")):
+                    return ""
+                return ans
+        except Exception:
+            continue
+    return ""
+
+def _enrich_agent_fields(res: dict, api_key: str):
+    """에이전시 확인 및 우호 구단 파이프라인 연결고리 보강 (거짓 정보 차단)"""
+    p_name = s_str(res.get("player_name")).strip()
+    to_c = s_str(res.get("to_club")).strip()
+    raw_ag = s_str(res.get("agency")).strip()
+    raw_conn = s_str(res.get("agent_connection")).strip()
+
+    if not raw_ag and p_name and not any(k in p_name for k in ("미상", "불명", "미정", "없음", "선수명")):
+        raw_ag = resolve_player_agency(p_name, api_key)
+
+    std_ag, pipe_note = match_agent_pipeline(raw_ag, to_c)
+    res["agency"] = std_ag
+    if not std_ag:
+        res["agent_connection"] = ""
+    else:
+        if any(k in raw_conn for k in ("없음", "미상", "확인 불가", "불명", "해당 없음", "알 수 없")):
+            raw_conn = ""
+        res["agent_connection"] = raw_conn or pipe_note
+
 def analyze_article(api_key: str, mode: str, item: dict, body: str, extract_meta: str = ""):
     prompt = f"""유럽 축구 이적시장 전문 애널리스트로서 아래 기사 원문을 읽고 단일 JSON 객체({{...}})로만 응답하세요.
 언론사: {item['source']} (Tier {item['tier']}) / 원문 제목: {item['title_en']}
 원문 본문: {body if body else '(본문 수집 불가 - 제목 기준 분석)'}
 JSON 키(is_single_player_transfer는 true/false 불리언, clauses는 문자열 배열, 나머지는 문자열):
-{{"is_single_player_transfer":true,"player_name":"핵심 선수 한글명(단일 선수 1명만)","age_pos":"나이·포지션","from_club":"원소속팀 한글명","to_club":"영입(또는 루머 연결) 구단 한글명","fee":"이적료/조건","stage":"확정 / 오피셜, 협상 임박, 오퍼 / 협상, 재계약 논의, 관심 / 링크, 루머 일축 중 택1","clauses":["의무영입","선택옵션","바이백","셀온","스왑딜","바이아웃 중 해당되는 것만, 없으면 빈 배열"],"headline_ko":"블로그·카페 제목용 한 줄 요약","title_alt":"블로그 클릭용 제목 후보 2","summary_points":["핵심 팩트 1줄","핵심 팩트 1줄","핵심 팩트 1줄"],"scout_comment":"공신력 및 관전 포인트 1~2문장","hashtags":"#해외축구 #이적시장 #선수명 #구단명 등 6개"}}
+{{"is_single_player_transfer":true,"player_name":"핵심 선수 한글명(단일 선수 1명만)","age_pos":"나이·포지션(예: 20세·공격수)","from_club":"원소속팀 한글명","to_club":"영입(또는 루머 연결) 구단 한글명","fee":"이적료/조건","stage":"확정 / 오피셜, 협상 임박, 오퍼 / 협상, 재계약 논의, 관심 / 링크, 루머 일축 중 택1","clauses":["의무영입","선택옵션","바이백","셀온","스왑딜","바이아웃 중 해당되는 것만, 없으면 빈 배열"],"agency":"선수의 실제 소속 에이전시/에이전트명(원문 언급 또는 확실히 확인된 경우만, 불확실하면 빈 문자열)","agent_connection":"해당 에이전시 소속 선수가 영입 구단으로 이적한 전례가 많거나 우호 파이프라인이 뚜렷한 경우에만 1줄 설명(감독 인연·재정 이야기는 금지, 확실한 에이전트 연결고리가 없으면 빈 문자열)","headline_ko":"블로그·카페 제목용 한 줄 요약","title_alt":"블로그 클릭용 제목 후보 2","summary_points":["핵심 팩트 1줄","핵심 팩트 1줄","핵심 팩트 1줄"],"scout_comment":"공신력 및 관전 포인트 1~2문장","hashtags":"#해외축구 #이적시장 #선수명 #구단명 등 6개"}}
 주의:
 - 특정 선수의 특정 구단 이적설을 유력 매체·기자가 공식 부인·반박하는 팩트체크 기사는 "is_single_player_transfer": true, "stage": "루머 일축", "to_club": "루머가 났던 상대 구단명"으로 설정하세요.
+- age_pos에는 가능하면 선수의 만 나이 숫자(예: 19세·윙어)를 꼭 포함하세요.
 - 아래 중 하나라도 해당하면 반드시 "is_single_player_transfer": false 로 설정하세요:
   1) 재계약·계약 연장 논의 기사
   2) 여러 선수의 이적설을 묶어 정리한 종합/가십 기사(Gossip, Roundup 등)
@@ -961,6 +1206,8 @@ JSON 키(is_single_player_transfer는 true/false 불리언, clauses는 문자열
                 auto_club = resolve_player_current_club(p_name, api_key, mode)
                 if auto_club:
                     res["from_club"] = auto_club
+        if res.get("is_single_player_transfer") is not False:
+            _enrich_agent_fields(res, api_key)
         merged_txt = f"{item.get('title_en', '')} {body or ''} {s_str(res.get('fee'))} {s_str(res.get('headline_ko'))}"
         res["clauses"] = extract_special_clauses(merged_txt, res.get("clauses"))
         res["_used_model"] = used
@@ -996,10 +1243,11 @@ def analyze_multi_articles(api_key: str, mode: str, main_item: dict, related_ite
 {joined_blocks}
 
 JSON 키:
-{{"player_name":"핵심 선수 한글명","age_pos":"나이·포지션","from_club":"원소속팀 한글명","to_club":"영입 구단 한글명","fee":"교차 검증된 이적료/조건","stage":"확정 / 오피셜, 협상 임박, 오퍼 / 협상, 재계약 논의, 관심 / 링크, 루머 일축 중 택1","clauses":["의무영입","선택옵션","바이백","셀온","스왑딜","바이아웃 중 해당되는 것만, 없으면 빈 배열"],"headline_ko":"블로그·카페 제목용 통합 요약 1줄","title_alt":"블로그 클릭용 제목 후보 2","summary_points":["공통 핵심 팩트 1줄","구체적 조건/협상 내용 1줄","추가 보도/변수 1줄","경쟁 구단 또는 향후 일정 1줄"],"source_comparison":"복수 매체 교차 검증 결과 및 매체별 보도 차이 1~2문장","scout_comment":"종합 공신력 평가 및 관전 포인트 1~2문장","hashtags":"#해외축구 #이적시장 #선수명 #구단명 등 6개"}}"""
+{{"player_name":"핵심 선수 한글명","age_pos":"나이·포지션(예: 20세·공격수)","from_club":"원소속팀 한글명","to_club":"영입 구단 한글명","fee":"교차 검증된 이적료/조건","stage":"확정 / 오피셜, 협상 임박, 오퍼 / 협상, 재계약 논의, 관심 / 링크, 루머 일축 중 택1","clauses":["의무영입","선택옵션","바이백","셀온","스왑딜","바이아웃 중 해당되는 것만, 없으면 빈 배열"],"agency":"선수의 실제 소속 에이전시/에이전트명(확실한 경우만, 모르면 빈 문자열)","agent_connection":"해당 에이전시 소속 선수의 영입 구단 이적 전례·우호 파이프라인이 뚜렷한 경우에만 1줄 설명(감독 인연 금지, 없으면 빈 문자열)","headline_ko":"블로그·카페 제목용 통합 요약 1줄","title_alt":"블로그 클릭용 제목 후보 2","summary_points":["공통 핵심 팩트 1줄","구체적 조건/협상 내용 1줄","추가 보도/변수 1줄","경쟁 구단 또는 향후 일정 1줄"],"source_comparison":"복수 매체 교차 검증 결과 및 매체별 보도 차이 1~2문장","scout_comment":"종합 공신력 평가 및 관전 포인트 1~2문장","hashtags":"#해외축구 #이적시장 #선수명 #구단명 등 6개"}}"""
     res, used, err = call_gemini(api_key, mode, prompt, True)
     if isinstance(res, list) and res and isinstance(res[0], dict): res = res[0]
     if isinstance(res, dict):
+        _enrich_agent_fields(res, api_key)
         res["clauses"] = extract_special_clauses(joined_blocks + " " + s_str(res.get("fee")), res.get("clauses"))
         res["_used_model"] = used
         res["_extract_meta"] = f"복수 매체 {len(bundle)}곳 통합 (원문 추출 {ok_cnt}/{len(bundle)}건)"
@@ -1010,10 +1258,18 @@ JSON 키:
 
 def generate_board_blog_copy(api_key: str, mode: str, items: list, date_kr: str, custom_title: str = ""):
     """네이버 유사문서·저품질 방지용 매번 새로운 서론·총평·검색 유입 제목 3개 생성"""
-    lines = "\n".join([f"- {it['player']} ({it['from_c']} -> {it['to_c']} | {it['stage']} | {it['fee_krw']} | 확률 {it.get('prob_pct', 50)}%): {it['headline']}" for it in items[:10]])
+    lines_arr = []
+    for it in items[:10]:
+        tags_extra = []
+        if it.get("is_u21"): tags_extra.append(f"U-21({it.get('u21_age')}세)")
+        if it.get("is_stepup"): tags_extra.append(f"빅리그 입성:{it.get('stepup_lbl')}")
+        if it.get("agency"): tags_extra.append(f"에이전시:{it.get('agency')}")
+        ex_s = f" [{', '.join(tags_extra)}]" if tags_extra else ""
+        lines_arr.append(f"- {it['player']} ({it['from_c']} -> {it['to_c']} | {it['stage']} | {it['fee_krw']} | 확률 {it.get('prob_pct', 50)}%){ex_s}: {it['headline']}")
+    lines = "\n".join(lines_arr)
     theme_note = f"\n기획 주제: {custom_title}" if custom_title else ""
     prompt = f"""네이버 블로그 상위노출·유사문서 방지에 능숙한 축구 전문 에디터로서 아래 {date_kr} 이적 동향 목록을 바탕으로 매번 신선한 문체의 블로그 서론·마무리·추천 제목 3개를 단일 JSON 객체({{...}})로 작성하세요.{theme_note}
-상투적인 인사말을 피하고, 실제 등장하는 선수명과 구단명을 자연스럽게 녹여 쓰세요.
+상투적인 인사말을 피하고, 실제 등장하는 선수명·구단명·특징(U-21 유망주, 중소리그 빅5 입성, 에이전시 커넥션 등)을 자연스럽게 녹여 쓰세요.
 [이적 동향]
 {lines}
 JSON 키:
@@ -1291,11 +1547,26 @@ def build_cafe_post(item: dict, ai: dict = None) -> str:
     tm = TIER_META[item["tier"]]
     if ai:
         p_name = s_str(ai.get("player_name"), "선수")
+        age_pos = s_str(ai.get("age_pos"))
         f_club, t_club = s_str(ai.get("from_club"), "원소속팀"), s_str(ai.get("to_club"), "영입구단")
         stg_v = s_str(ai.get("stage"), item["stage"])
         fee_v = format_fee_with_krw(s_str(ai.get("fee"), item["fee"]))
         clauses = extract_special_clauses(f"{item.get('title_en','')} {fee_v}", ai.get("clauses"))
+        is_u21, u21_age = extract_u21_info(age_pos)
+        is_stepup, f_minor, t_big5 = detect_minor_to_big5(f_club, t_club)
+        std_ag, pipe_note = match_agent_pipeline(ai.get("agency", ""), t_club)
+        ag_conn = s_str(ai.get("agent_connection")) or pipe_note
+
+        extra_tags = []
+        if is_u21: extra_tags.append(f"🌟 U-21 유망주({u21_age}세)")
+        if is_stepup: extra_tags.append(f"🚀 빅리그 입성({f_minor}➔{t_big5})")
+        tag_line = f"\n- 특이사항: {' · '.join(extra_tags)}" if extra_tags else ""
         clause_line = f"\n- 특수 계약 조항: {', '.join(clauses)}" if clauses else ""
+        if std_ag:
+            ag_line = f"\n- 🤝 에이전트 커넥션: {std_ag}" + (f" ({ag_conn})" if ag_conn else "")
+        else:
+            ag_line = ""
+
         multi_n = len(ai.get("merged_sources", [])) if ai.get("is_multi") else max(1, item.get("hot_cnt", 1))
         prob_pct, prob_lbl, _ = calc_transfer_probability(item["tier"], stg_v, multi_n, 1)
         head = s_str(ai.get("headline_ko"), item["title_ko"])
@@ -1306,7 +1577,7 @@ def build_cafe_post(item: dict, ai: dict = None) -> str:
         cmp_line = f"\n🔍 매체별 교차검증: {s_str(ai.get('source_comparison'))}" if ai.get("source_comparison") else ""
         return (
             f"[{stg_v}] {p_name} ({f_club} ➔ {t_club})\n📌 {head}\n\n"
-            f"- 신뢰도/출처: {src_line}\n- 이적료/조건: {fee_v}{clause_line}\n"
+            f"- 신뢰도/출처: {src_line}\n- 이적료/조건: {fee_v}{clause_line}{tag_line}{ag_line}\n"
             f"- 추정 성사 확률: {prob_pct}% ({prob_lbl})\n- 핵심 요약:\n{pts}{cmp_line}\n\n"
             f"💡 관전 포인트: {cmt}\n🔗 원문: {item['link']}\n\n{tags}"
         )
@@ -1361,7 +1632,20 @@ def render_blog_table(item: dict, ai: dict, card_idx: str):
     fee_v = format_fee_with_krw(s_str(ai.get("fee"), item["fee"]))
     stg_v = s_str(ai.get("stage"), item["stage"])
     clauses = extract_special_clauses(f"{item.get('title_en','')} {fee_v}", ai.get("clauses"))
+    is_u21, u21_age = extract_u21_info(age_pos)
+    is_stepup, f_minor, t_big5 = detect_minor_to_big5(f_club, t_club)
+    std_ag, pipe_note = match_agent_pipeline(ai.get("agency", ""), t_club)
+    ag_conn = s_str(ai.get("agent_connection")) or pipe_note
+
+    u21_tag = f" <span style='background:#fef9c3;color:#854d0e;padding:2px 6px;border-radius:4px;font-size:11.5px;font-weight:800;'>🌟 U-21 유망주</span>" if is_u21 else ""
+    step_tag = f" <span style='background:#d1fae5;color:#065f46;padding:2px 6px;border-radius:4px;font-size:11.5px;font-weight:800;'>🚀 빅리그 입성 ({s_esc(f_minor)}➔{s_esc(t_big5)})</span>" if is_stepup else ""
     clause_row = f"<tr><th style='background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;'>📑 특수 계약 조항</th><td style='padding:8px 10px;border:1px solid #cbd5e1;'><b>{s_esc(', '.join(clauses))}</b></td></tr>" if clauses else ""
+    if std_ag:
+        ag_txt = f"<b>{s_esc(std_ag)}</b>" + (f" — {s_esc(ag_conn)}" if ag_conn else "")
+        ag_row = f"<tr><th style='background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;'>🤝 에이전트 커넥션</th><td style='padding:8px 10px;border:1px solid #cbd5e1;'>{ag_txt}</td></tr>"
+    else:
+        ag_row = ""
+
     multi_n = len(ai.get("merged_sources", [])) if ai.get("is_multi") else max(1, item.get("hot_cnt", 1))
     prob_pct, prob_lbl, prob_clr = calc_transfer_probability(item["tier"], stg_v, multi_n, 1)
     head1, head2 = s_str(ai.get("headline_ko"), item["title_ko"]), s_str(ai.get("title_alt"), f"[{stg_v}] {p_name}, {t_club} 이적설 핵심 정리")
@@ -1375,6 +1659,7 @@ def render_blog_table(item: dict, ai: dict, card_idx: str):
         src_cell = f"{s_esc(tm['short'])} ({s_esc(item['source'])} / {s_esc(j_str)})"
     cmp_box = f"<p style='font-size:13px;background:#fff7ed;padding:9px 12px;border-left:4px solid #f97316;margin:0 0 10px 0;'>🔍 <b>복수 매체 교차검증:</b> {s_esc(ai.get('source_comparison'))}</p>" if ai.get("source_comparison") else ""
     bid = f"bt-{card_idx}"
+    extra_h = (35 if clauses else 0) + (40 if std_ag else 0) + (45 if ai.get("source_comparison") else 0)
     components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
     <style>
       body{{margin:0;padding:4px;background:transparent;font-family:-apple-system,BlinkMacSystemFont,"Malgun Gothic",sans-serif;}}
@@ -1386,10 +1671,11 @@ def render_blog_table(item: dict, ai: dict, card_idx: str):
         <p style="font-size:13px;color:#64748b;margin:0 0 8px 0;">📌 <b>추천 제목 1:</b> {s_esc(head1)}<br>📌 <b>추천 제목 2:</b> {s_esc(head2)}</p>
         <table style="width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0 14px 0;border:1px solid #cbd5e1;">
           <tbody>
-            <tr><th style="width:24%;background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">⚽ 선수</th><td style="padding:8px 10px;border:1px solid #cbd5e1;"><b>{s_esc(p_name)}</b> ({s_esc(age_pos)})</td></tr>
-            <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">🔄 이적 경로</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{s_esc(f_club)} ➔ <b>{s_esc(t_club)}</b></td></tr>
+            <tr><th style="width:24%;background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">⚽ 선수</th><td style="padding:8px 10px;border:1px solid #cbd5e1;"><b>{s_esc(p_name)}</b> ({s_esc(age_pos)}){u21_tag}</td></tr>
+            <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">🔄 이적 경로</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{s_esc(f_club)} ➔ <b>{s_esc(t_club)}</b>{step_tag}</td></tr>
             <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">💰 이적료/조건</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{s_esc(fee_v)}</td></tr>
             {clause_row}
+            {ag_row}
             <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">📌 진행 단계</th><td style="padding:8px 10px;border:1px solid #cbd5e1;"><b>{s_esc(stg_v)}</b> · <span style="color:{prob_clr};font-weight:800;">성사 확률 {prob_pct}% ({prob_lbl})</span></td></tr>
             <tr><th style="background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;">🛡️ 공신력/출처</th><td style="padding:8px 10px;border:1px solid #cbd5e1;">{src_cell}</td></tr>
           </tbody>
@@ -1414,17 +1700,23 @@ def render_blog_table(item: dict, ai: dict, card_idx: str):
           }}
         }}
       </script>
-    </body></html>""", height=500 if (ai.get("source_comparison") or clauses) else 450, scrolling=True)
+    </body></html>""", height=460 + extra_h, scrolling=True)
 
 def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: dict = None):
     tm = TIER_META[item["tier"]]; accent = tm["color"]
     j_str = item["journalist"]["name"] if item.get("journalist") else "현지 취재진"
+    is_u21, is_stepup, stepup_lbl, std_ag, ag_conn = False, False, "", "", ""
     if ai:
         p_name, age_pos = s_str(ai.get("player_name"), "선수명"), s_str(ai.get("age_pos"), "포지션 미상")
         f_club, t_club = s_str(ai.get("from_club"), "원소속팀"), s_str(ai.get("to_club"), "영입구단")
         fee_v = format_fee_with_krw(s_str(ai.get("fee"), item["fee"]))
         stg_v = s_str(ai.get("stage"), item["stage"])
         clauses = extract_special_clauses(f"{item.get('title_en','')} {fee_v}", ai.get("clauses"))
+        is_u21, _ = extract_u21_info(age_pos)
+        is_stepup, f_minor, t_big5 = detect_minor_to_big5(f_club, t_club)
+        stepup_lbl = f"{f_minor}➔{t_big5}" if is_stepup else ""
+        std_ag, pipe_note = match_agent_pipeline(ai.get("agency", ""), t_club)
+        ag_conn = s_str(ai.get("agent_connection")) or pipe_note
         multi_n = len(ai.get("merged_sources", [])) if ai.get("is_multi") else max(1, item.get("hot_cnt", 1))
         prob_pct, prob_lbl, prob_clr = calc_transfer_probability(item["tier"], stg_v, multi_n, 1)
         head = s_str(ai.get("headline_ko"), item["title_ko"])
@@ -1447,7 +1739,17 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
         route_html = f"🏟️ {s_esc(' · '.join(c[0] for c in item.get('clubs', [])) or '유럽 이적시장')}"
         main_logo, ai_tag = logo_bytes, "기본 리포트 모드"
 
+    special_sp = ""
+    if is_u21:
+        special_sp += '<span class="sp-u21">🌟 U-21 유망주</span>'
+    if is_stepup:
+        special_sp += f'<span class="sp-step">🚀 빅리그 입성 ({s_esc(stepup_lbl)})</span>'
     clause_sp = "".join([f'<span class="sp-cl">📑 {s_esc(c)}</span>' for c in clauses])
+    ag_block = ""
+    if std_ag:
+        ag_detail = f" — {s_esc(ag_conn)}" if ag_conn else ""
+        ag_block = f'<div class="ag-box">🤝 <b>에이전트 커넥션:</b> {s_esc(std_ag)}{ag_detail}</div>'
+
     l_html = f'<img src="data:image/png;base64,{base64.b64encode(main_logo).decode()}" style="width:58px;height:58px;object-fit:contain;" />' if main_logo else '<div style="font-size:36px;">⚽</div>'
     cid = f"rc-{card_idx}"
     components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
@@ -1466,11 +1768,14 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
       .hd{{font-size:13px;color:#cbd5e1;margin-bottom:8px;line-height:1.4;}}
       .sp{{background:#1e293b;color:#94a3b8;font-size:11px;padding:3px 8px;border-radius:6px;margin-right:5px;margin-bottom:4px;display:inline-block;}}
       .sp-cl{{background:rgba(168,85,247,0.22);color:#d8b4fe;border:1px solid rgba(168,85,247,0.45);font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:6px;margin-right:5px;display:inline-block;}}
+      .sp-u21{{background:rgba(250,204,21,0.2);color:#facc15;border:1px solid rgba(250,204,21,0.45);font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:6px;margin-right:5px;display:inline-block;}}
+      .sp-step{{background:rgba(16,185,129,0.22);color:#34d399;border:1px solid rgba(16,185,129,0.45);font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:6px;margin-right:5px;display:inline-block;}}
       .g{{width:84px;height:84px;border-radius:50%;flex-shrink:0;border:4px solid {prob_clr};background:rgba(15,23,42,0.9);display:flex;flex-direction:column;align-items:center;justify-content:center;}}
       .g4{{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px;}}
       .st{{background:rgba(15,23,42,0.8);border:1px solid #1e293b;border-radius:12px;padding:11px;text-align:center;}}
       .in{{display:grid;grid-template-columns:1.35fr 1fr;gap:12px;}}
       .pn{{background:rgba(15,23,42,0.8);border:1px solid #1e293b;border-radius:12px;padding:14px;}}
+      .ag-box{{margin-top:10px;padding:9px 11px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);border-radius:8px;font-size:12px;color:#fde68a;line-height:1.5;}}
       ul{{margin:0;padding-left:18px;font-size:12.5px;color:#e2e8f0;line-height:1.6;}}
       .btn{{margin-top:10px;background:#2563eb;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:13px;font-weight:700;cursor:pointer;}}
     </style></head><body>
@@ -1483,7 +1788,7 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
           <div class="hl"><div class="lb">{l_html}</div><div>
             <div class="eye">OFFICIAL TRANSFER SCOUTING REPORT</div>
             <div class="pl">{s_esc(p_name)}</div><div class="hd">{s_esc(head)}</div>
-            <div><span class="sp">👤 {s_esc(age_pos)}</span><span class="sp">📰 {s_esc(item['source'])}</span><span class="sp">🎙️ {s_esc(j_str)}</span>{clause_sp}</div>
+            <div><span class="sp">👤 {s_esc(age_pos)}</span><span class="sp">📰 {s_esc(item['source'])}</span><span class="sp">🎙️ {s_esc(j_str)}</span>{special_sp}{clause_sp}</div>
           </div></div>
           <div class="g"><div style="font-size:21px;font-weight:900;color:{prob_clr};">{prob_pct}%</div><div style="font-size:10px;color:#94a3b8;">{s_esc(prob_lbl)}</div></div>
         </div>
@@ -1495,11 +1800,11 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
         </div>
         <div class="in">
           <div class="pn"><div style="font-size:12px;font-weight:800;color:#38bdf8;margin-bottom:6px;">📌 원문 기반 핵심 요약</div><ul>{pts_html}</ul></div>
-          <div class="pn"><div style="font-size:12px;font-weight:800;color:{accent};margin-bottom:6px;">🛡️ 스카우팅 체크포인트</div><div style="font-size:12.5px;color:#cbd5e1;line-height:1.55;">{s_esc(cmt)}</div></div>
+          <div class="pn"><div style="font-size:12px;font-weight:800;color:{accent};margin-bottom:6px;">🛡️ 스카우팅 체크포인트</div><div style="font-size:12.5px;color:#cbd5e1;line-height:1.55;">{s_esc(cmt)}</div>{ag_block}</div>
         </div>
       </div>
       <button class="btn" onclick="html2canvas(document.getElementById('{cid}'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='report_{card_idx}.png';a.href=c.toDataURL();a.click();}})">📸 스카우팅 리포트 PNG 저장</button>
-    </body></html>""", height=555, scrolling=False)
+    </body></html>""", height=610 if std_ag else 555, scrolling=False)
 
 def render_blog_thumb(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: dict = None):
     tm = TIER_META[item["tier"]]; accent = tm["color"]
@@ -1533,23 +1838,27 @@ def render_blog_thumb(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: d
       <button class="btn" onclick="html2canvas(document.getElementById('{tid}'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='blog_thumb_{card_idx}.png';a.href=c.toDataURL();a.click();}})">🖼️ 블로그 대표 썸네일 PNG 저장</button>
     </body></html>""", height=395, scrolling=False)
 
-# ================= ⚡ 이적 보드 탭 V8.8 (7대 기능 통합) =================
+# ================= ⚡ 이적 보드 탭 V8.9 (에이전트 커넥션 · 빅리그 입성 · U-21 통합) =================
 TRANSFER_BOARD_CSS = """<style>
 .tb-wrap { display: flex; flex-direction: column; gap: 7px; margin-top: 8px; }
 .tb-row { background: #0f172a; border: 1px solid #1e293b; border-radius: 11px; padding: 11px 14px; color: #e2e8f0; transition: border-color 0.15s; }
 .tb-row:hover { border-color: #334155; }
-.tb-summary { display: grid; grid-template-columns: 1.45fr 2.05fr 0.9fr 0.95fr 1.25fr 0.6fr 2.05fr; align-items: center; gap: 9px; cursor: pointer; list-style: none; }
+.tb-summary { display: grid; grid-template-columns: 1.5fr 2.05fr 0.9fr 0.95fr 1.25fr 0.6fr 2.0fr; align-items: center; gap: 9px; cursor: pointer; list-style: none; }
 .tb-summary::-webkit-details-marker { display: none; }
-.tb-player { display: flex; align-items: center; gap: 6px; font-weight: 800; font-size: 13.5px; color: #f8fafc; flex-wrap: wrap; }
+.tb-player { display: flex; align-items: center; gap: 5px; font-weight: 800; font-size: 13.5px; color: #f8fafc; flex-wrap: wrap; }
 .tb-pos { font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; min-width: 26px; text-align: center; letter-spacing: 0.3px; }
 .pos-fw { background: #7f1d1d; color: #fecaca; }
 .pos-mf { background: #14532d; color: #bbf7d0; }
 .pos-df { background: #1e3a8a; color: #bfdbfe; }
 .pos-gk { background: #78350f; color: #fde68a; }
 .pos-etc { background: #334155; color: #e2e8f0; }
-.tb-dup { font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 999px; background: rgba(56,189,248,0.18); color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); }
+.tb-dup { font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px; background: rgba(56,189,248,0.18); color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); }
+.tb-u21 { font-size: 9.5px; font-weight: 800; padding: 1px 6px; border-radius: 4px; background: rgba(250,204,21,0.18); color: #facc15; border: 1px solid rgba(250,204,21,0.45); }
+.tb-stepup { font-size: 9.5px; font-weight: 800; padding: 1px 6px; border-radius: 4px; background: rgba(16,185,129,0.2); color: #34d399; border: 1px solid rgba(16,185,129,0.45); display: inline-block; margin-top: 3px; }
+.tb-agent-pill { font-size: 9.5px; font-weight: 800; padding: 1px 6px; border-radius: 4px; background: rgba(245,158,11,0.18); color: #fbbf24; border: 1px solid rgba(245,158,11,0.45); }
 .tb-clause { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: rgba(168,85,247,0.2); color: #d8b4fe; border: 1px solid rgba(168,85,247,0.45); display: inline-block; margin-top: 3px; margin-right: 3px; }
-.tb-route { display: flex; align-items: center; gap: 5px; font-size: 12.5px; color: #cbd5e1; flex-wrap: wrap; }
+.tb-route { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: #cbd5e1; }
+.tb-route-main { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .tb-logo { width: 21px; height: 21px; object-fit: contain; vertical-align: middle; }
 .tb-arrow { color: #10b981; font-weight: 900; }
 .tb-badge { display: inline-block; font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 6px; text-align: center; width: fit-content; }
@@ -1566,6 +1875,7 @@ TRANSFER_BOARD_CSS = """<style>
 .tb-date { font-size: 11.5px; color: #94a3b8; white-space: nowrap; }
 .tb-head { font-size: 12.5px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tb-body { margin-top: 10px; padding-top: 10px; border-top: 1px solid #1e293b; font-size: 13px; line-height: 1.65; color: #cbd5e1; }
+.tb-agent-box { margin-top: 9px; padding: 8px 11px; background: rgba(245,158,11,0.12); border-left: 3px solid #f59e0b; border-radius: 6px; font-size: 12.5px; color: #fde68a; }
 .tb-extra { margin-top: 9px; padding: 8px 11px; background: rgba(30,41,59,0.55); border-left: 3px solid #38bdf8; border-radius: 6px; font-size: 12px; color: #cbd5e1; }
 .tb-extra a { color: #38bdf8; text-decoration: none; }
 .tb-meta { margin-top: 8px; font-size: 12px; color: #94a3b8; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
@@ -1668,7 +1978,7 @@ def _estimate_span_days(player_name: str, hist_index: list) -> int:
     return 1
 
 def _deduplicate_board_items(items: list, hist_index: list = None) -> list:
-    """동일 선수 중복 자동 묶기 + 성사 확률 재산정"""
+    """동일 선수 중복 자동 묶기 + 성사 확률·특수조항·에이전트·U-21 병합"""
     groups = {}
     order = []
     for it in items:
@@ -1685,7 +1995,6 @@ def _deduplicate_board_items(items: list, hist_index: list = None) -> list:
         grp = groups[key]
         def _rank_item(x):
             stg = x.get("stage", "")
-            # 1티어 루머 일축이 최신이면 우선 반영
             sr = 6 if (any(k in stg for k in ("일축", "오보")) and x.get("tier_num", 3) == 1) else (
                 5 if any(k in stg for k in ("확정", "오피셜")) else (
                 4 if "임박" in stg else (3 if any(k in stg for k in ("오퍼", "협상")) else 1))
@@ -1697,12 +2006,17 @@ def _deduplicate_board_items(items: list, hist_index: list = None) -> list:
         rep["extra_reports"] = sorted_grp[1:]
         all_srcs = list(dict.fromkeys([x["source"] for x in sorted_grp if x.get("source")]))
         rep["merged_source_lbl"] = ", ".join(all_srcs[:3]) + (f" 외 {len(all_srcs)-3}곳" if len(all_srcs) > 3 else "")
-        # 특수 계약 조항 합치기
         merged_clauses = list(rep.get("clauses") or [])
         for ex in sorted_grp[1:]:
             for cl in (ex.get("clauses") or []):
                 if cl not in merged_clauses:
                     merged_clauses.append(cl)
+            if not rep.get("agency") and ex.get("agency"):
+                rep["agency"] = ex["agency"]
+            if not rep.get("agent_connection") and ex.get("agent_connection"):
+                rep["agent_connection"] = ex["agent_connection"]
+            if not rep.get("is_u21") and ex.get("is_u21"):
+                rep["is_u21"], rep["u21_age"] = ex["is_u21"], ex["u21_age"]
         rep["clauses"] = merged_clauses[:4]
         span_d = _estimate_span_days(rep["player"], hist_index or [])
         pct, lbl, clr = calc_transfer_probability(rep["tier_num"], rep["stage"], len(all_srcs), span_d)
@@ -1711,7 +2025,7 @@ def _deduplicate_board_items(items: list, hist_index: list = None) -> list:
     return merged
 
 def render_board_png_export(filtered_items: list, glogos: dict, selected_date: str = "", custom_title: str = ""):
-    """카페 PC 가로형 / 모바일 4:5 세로형 / 인스타 1:1 카드뉴스 PNG 생성기 (성사 확률·특수 조항 포함)"""
+    """카페 PC 가로형 / 모바일 4:5 세로형 / 인스타 1:1 카드뉴스 PNG 생성기 (U-21·빅리그입성·에이전트 반영)"""
     date_lbl = selected_date.replace("-", ".") if selected_date else datetime.now(KST).strftime("%Y.%m.%d")
     board_title = custom_title or "⚽ 유럽 축구 이적시장 핵심 현황판"
     mobile_title = custom_title or "⚽ 오늘의 이적시장 요약"
@@ -1727,18 +2041,21 @@ def render_board_png_export(filtered_items: list, glogos: dict, selected_date: s
         rows_png = []
         for it in filtered_items[:12]:
             dup_b = f'<span class="p-dup">+{len(it.get("extra_reports", []))}매체</span>' if it.get("extra_reports") else ""
+            u21_b = f'<span class="p-u21">🌟 U-21</span>' if it.get("is_u21") else ""
+            ag_b = '<span class="p-ag">🤝 커넥션</span>' if it.get("agent_connection") else ""
+            step_b = f'<div><span class="p-step">🚀 {s_esc(it["stepup_lbl"])}</span></div>' if it.get("is_stepup") else ""
             cl_html = "".join([f'<span class="p-cl">📑 {s_esc(c)}</span>' for c in (it.get("clauses") or [])[:2]])
             rows_png.append(
                 f'<div class="p-row">'
-                f'<div class="p-player">{_extract_pos_badge(it["pos_text"])}<span>{s_esc(it["player"])}</span>{dup_b}</div>'
-                f'<div class="p-route">{_club_with_logo_b64(it["from_c"], glogos, 19)} <span class="p-arrow">➔</span> {_club_with_logo_b64(it["to_c"], glogos, 19)}</div>'
+                f'<div class="p-player">{_extract_pos_badge(it["pos_text"])}<span>{s_esc(it["player"])}</span>{u21_b}{ag_b}{dup_b}</div>'
+                f'<div class="p-route"><div>{_club_with_logo_b64(it["from_c"], glogos, 19)} <span class="p-arrow">➔</span> {_club_with_logo_b64(it["to_c"], glogos, 19)}</div>{step_b}</div>'
                 f'<div>{_stage_badge_html(it["stage"])}</div>'
                 f'<div>{_prob_gauge_html(it["prob_pct"], it["prob_lbl"], it["prob_clr"])}</div>'
                 f'<div class="p-fee">{s_esc(it["fee_krw"])}{("<div>" + cl_html + "</div>") if cl_html else ""}</div>'
                 f'<div class="p-head">{s_esc(it["headline"])}</div>'
                 f'</div>'
             )
-        h_est = min(940, 190 + len(rows_png) * 66)
+        h_est = min(960, 195 + len(rows_png) * 70)
         components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
         <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
         <style>
@@ -1747,13 +2064,16 @@ def render_board_png_export(filtered_items: list, glogos: dict, selected_date: s
           .b-hdr{{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid #1e293b;}}
           .b-ttl{{font-size:18px;font-weight:900;color:#fff;}}
           .b-sub{{font-size:12px;color:#38bdf8;font-weight:700;}}
-          .p-row{{display:grid;grid-template-columns:1.45fr 2.05fr 0.88fr 0.95fr 1.35fr 2.15fr;align-items:center;gap:9px;padding:10px 12px;background:rgba(15,23,42,0.85);border:1px solid #1e293b;border-radius:10px;margin-bottom:7px;}}
-          .p-player{{display:flex;align-items:center;gap:6px;font-weight:800;font-size:13px;color:#fff;flex-wrap:wrap;}}
+          .p-row{{display:grid;grid-template-columns:1.5fr 2.05fr 0.88fr 0.95fr 1.35fr 2.1fr;align-items:center;gap:9px;padding:10px 12px;background:rgba(15,23,42,0.85);border:1px solid #1e293b;border-radius:10px;margin-bottom:7px;}}
+          .p-player{{display:flex;align-items:center;gap:5px;font-weight:800;font-size:13px;color:#fff;flex-wrap:wrap;}}
           .p-dup{{font-size:9.5px;padding:1px 5px;border-radius:999px;background:rgba(56,189,248,0.2);color:#38bdf8;}}
+          .p-u21{{font-size:9px;font-weight:800;padding:1px 5px;border-radius:4px;background:rgba(250,204,21,0.2);color:#facc15;}}
+          .p-ag{{font-size:9px;font-weight:800;padding:1px 5px;border-radius:4px;background:rgba(245,158,11,0.2);color:#fbbf24;}}
+          .p-step{{font-size:9px;font-weight:800;padding:1px 5px;border-radius:4px;background:rgba(16,185,129,0.22);color:#34d399;display:inline-block;margin-top:3px;}}
           .p-cl{{font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(168,85,247,0.22);color:#d8b4fe;margin-right:3px;display:inline-block;margin-top:3px;}}
           .tb-pos{{font-size:10px;font-weight:800;padding:2px 5px;border-radius:4px;min-width:25px;text-align:center;}}
           .pos-fw{{background:#7f1d1d;color:#fecaca;}}.pos-mf{{background:#14532d;color:#bbf7d0;}}.pos-df{{background:#1e3a8a;color:#bfdbfe;}}.pos-gk{{background:#78350f;color:#fde68a;}}.pos-etc{{background:#334155;color:#e2e8f0;}}
-          .p-route{{display:flex;align-items:center;gap:4px;font-size:12px;color:#e2e8f0;flex-wrap:wrap;}}
+          .p-route{{display:flex;flex-direction:column;font-size:12px;color:#e2e8f0;}}
           .tb-logo{{object-fit:contain;vertical-align:middle;}}
           .p-arrow{{color:#10b981;font-weight:900;}}
           .tb-badge{{display:inline-block;font-size:10px;font-weight:800;padding:3px 7px;border-radius:6px;}}
@@ -1789,15 +2109,18 @@ def render_board_png_export(filtered_items: list, glogos: dict, selected_date: s
             )
         chunk = filtered_items[(page_idx - 1) * per_page : page_idx * per_page]
         card_w = 540
-        card_min_h = 695 if is_portrait else 560
+        card_min_h = 710 if is_portrait else 570
         cards_html = []
         for it in chunk:
             src_txt = it.get("merged_source_lbl") or it.get("source", "")
+            u21_b = '<span class="m-u21">🌟 U-21</span>' if it.get("is_u21") else ""
+            step_b = f'<span class="m-step">🚀 {s_esc(it["stepup_lbl"])}</span>' if it.get("is_stepup") else ""
+            ag_b = f'<span class="m-ag">🤝 {s_esc(it["agency"].split("(")[0].strip())}</span>' if it.get("agent_connection") and it.get("agency") else ""
             cl_html = "".join([f'<span class="m-cl">📑 {s_esc(c)}</span>' for c in (it.get("clauses") or [])[:2]])
             cards_html.append(
                 f'<div class="m-item">'
                 f'<div class="m-top">'
-                f'<div class="m-pl">{_extract_pos_badge(it["pos_text"])}<span>{s_esc(it["player"])}</span>{cl_html}</div>'
+                f'<div class="m-pl">{_extract_pos_badge(it["pos_text"])}<span>{s_esc(it["player"])}</span>{u21_b}{step_b}{ag_b}{cl_html}</div>'
                 f'<div style="display:flex;align-items:center;gap:6px;">'
                 f'<span class="m-prob" style="color:{it["prob_clr"]};border-color:{it["prob_clr"]};">{it["prob_pct"]}%</span>'
                 f'{_stage_badge_html(it["stage"])}</div>'
@@ -1822,7 +2145,10 @@ def render_board_png_export(filtered_items: list, glogos: dict, selected_date: s
           .m-list{{display:flex;flex-direction:column;gap:9px;flex:1;}}
           .m-item{{background:rgba(15,23,42,0.88);border:1px solid #1e293b;border-radius:12px;padding:10px 13px;}}
           .m-top{{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;}}
-          .m-pl{{display:flex;align-items:center;gap:6px;font-size:14.5px;font-weight:900;color:#fff;flex-wrap:wrap;}}
+          .m-pl{{display:flex;align-items:center;gap:5px;font-size:14.5px;font-weight:900;color:#fff;flex-wrap:wrap;}}
+          .m-u21{{font-size:9px;font-weight:800;padding:1px 5px;border-radius:4px;background:rgba(250,204,21,0.2);color:#facc15;}}
+          .m-step{{font-size:9px;font-weight:800;padding:1px 5px;border-radius:4px;background:rgba(16,185,129,0.22);color:#34d399;}}
+          .m-ag{{font-size:9px;font-weight:800;padding:1px 5px;border-radius:4px;background:rgba(245,158,11,0.2);color:#fbbf24;}}
           .m-cl{{font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(168,85,247,0.22);color:#d8b4fe;}}
           .m-prob{{font-size:10.5px;font-weight:900;padding:2px 6px;border-radius:999px;border:1px solid;}}
           .m-mid{{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px;}}
@@ -1853,7 +2179,7 @@ def render_board_png_export(filtered_items: list, glogos: dict, selected_date: s
         </body></html>""", height=card_min_h + 95, scrolling=True)
 
 def render_board_blog_table(filtered_items: list, selected_date: str = "", gemini_key: str = "", ai_mode: str = "", custom_title: str = ""):
-    """네이버 블로그·티스토리 저품질 방지용 표 (성사 확률·특수 조항·장바구니 기획 제목 포함)"""
+    """네이버 블로그·티스토리 저품질 방지용 표 (U-21·빅리그입성·에이전트 커넥션 포함)"""
     if selected_date and len(selected_date) == 10:
         date_kr = f"{selected_date[:4]}년 {int(selected_date[5:7])}월 {int(selected_date[8:10])}일"
     else:
@@ -1895,11 +2221,13 @@ def render_board_blog_table(filtered_items: list, selected_date: str = "", gemin
     trs = []
     for it in filtered_items[:15]:
         src_lbl = it.get("merged_source_lbl") or it["source"]
+        u21_s = f"<br><span style='font-size:11px;color:#b45309;font-weight:800;'>[🌟 U-21 · {it['u21_age']}세]</span>" if it.get("is_u21") else ""
+        step_s = f"<br><span style='font-size:11px;color:#059669;font-weight:800;'>[🚀 빅리그 입성: {s_esc(it['stepup_lbl'])}]</span>" if it.get("is_stepup") else ""
         cl_txt = f"<br><span style='font-size:11.5px;color:#7c3aed;font-weight:700;'>[특수조항: {s_esc(', '.join(it['clauses']))}]</span>" if it.get("clauses") else ""
         trs.append(
             f"<tr>"
-            f"<td style='padding:8px 10px;border:1px solid #cbd5e1;font-weight:700;white-space:nowrap;'>{s_esc(it['player'])}</td>"
-            f"<td style='padding:8px 10px;border:1px solid #cbd5e1;'>{s_esc(it['from_c'])} ➔ <b>{s_esc(it['to_c'])}</b></td>"
+            f"<td style='padding:8px 10px;border:1px solid #cbd5e1;font-weight:700;white-space:nowrap;'>{s_esc(it['player'])}{u21_s}</td>"
+            f"<td style='padding:8px 10px;border:1px solid #cbd5e1;'>{s_esc(it['from_c'])} ➔ <b>{s_esc(it['to_c'])}</b>{step_s}</td>"
             f"<td style='padding:8px 10px;border:1px solid #cbd5e1;text-align:center;font-weight:700;'>{s_esc(it['stage'])}<br><span style='font-size:11.5px;color:{it['prob_clr']};'>({it['prob_pct']}%)</span></td>"
             f"<td style='padding:8px 10px;border:1px solid #cbd5e1;'>{s_esc(it['fee_krw'])}{cl_txt}</td>"
             f"<td style='padding:8px 10px;border:1px solid #cbd5e1;'>{s_esc(it['headline'])} <span style='color:#64748b;font-size:12px;'>({s_esc(src_lbl)})</span></td>"
@@ -1907,9 +2235,14 @@ def render_board_blog_table(filtered_items: list, selected_date: str = "", gemin
         )
     detail_blocks = []
     for idx, it in enumerate(filtered_items[:8], 1):
+        ag_line = ""
+        if it.get("agency"):
+            ag_desc = f" — {s_esc(it['agent_connection'])}" if it.get("agent_connection") else ""
+            ag_line = f"<p style='margin:0 0 8px 0;font-size:12.5px;color:#92400e;background:#fffbeb;padding:6px 10px;border-left:3px solid #f59e0b;'>🤝 <b>에이전트 커넥션:</b> {s_esc(it['agency'])}{ag_desc}</p>"
         detail_blocks.append(
             f"<p style='margin:10px 0 4px 0;font-weight:800;font-size:14px;'>{idx}. {s_esc(it['player'])} ({s_esc(it['from_c'])} ➔ {s_esc(it['to_c'])}) · {s_esc(it['fee_krw'])} · 성사 확률 {it['prob_pct']}%</p>"
-            f"<p style='margin:0 0 8px 0;font-size:13.5px;line-height:1.65;color:#334155;'>{it['plain_summary']}</p>"
+            f"<p style='margin:0 0 6px 0;font-size:13.5px;line-height:1.65;color:#334155;'>{it['plain_summary']}</p>"
+            f"{ag_line}"
         )
     components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
     <style>
@@ -1952,7 +2285,7 @@ def render_board_blog_table(filtered_items: list, selected_date: str = "", gemin
           }}
         }}
       </script>
-    </body></html>""", height=575, scrolling=True)
+    </body></html>""", height=590, scrolling=True)
 
 def render_club_inout_board(parsed_items: list, glogos: dict):
     """구단별 IN / OUT / LINK 이적시장 현황판 (루머 일축 제외)"""
@@ -2008,9 +2341,10 @@ def render_club_inout_board(parsed_items: list, glogos: dict):
         for x in lst[:8]:
             opp = x["from_c"] if mode_tag in ("IN", "LINK") else x["to_c"]
             arrow = "◀" if mode_tag in ("IN", "LINK") else "➔"
+            u21_m = '<span class="io-u21">U21</span>' if x.get("is_u21") else ""
             out.append(
                 f'<div class="io-card">'
-                f'<div class="io-top">{_extract_pos_badge(x["pos_text"])}<b>{s_esc(x["player"])}</b> {_stage_badge_html(x["stage"])}</div>'
+                f'<div class="io-top">{_extract_pos_badge(x["pos_text"])}<b>{s_esc(x["player"])}</b>{u21_m} {_stage_badge_html(x["stage"])}</div>'
                 f'<div class="io-sub">{arrow} {s_esc(opp)} · <span style="color:#38bdf8;">{s_esc(x["fee_krw"])}</span></div>'
                 f'</div>'
             )
@@ -2031,7 +2365,8 @@ def render_club_inout_board(parsed_items: list, glogos: dict):
       .io-col{{background:rgba(15,23,42,0.75);border:1px solid #1e293b;border-radius:12px;padding:12px;}}
       .io-ct{{font-size:13px;font-weight:900;margin-bottom:9px;padding-bottom:6px;border-bottom:1px solid #1e293b;}}
       .io-card{{background:#0f172a;border:1px solid #263449;border-radius:8px;padding:8px 10px;margin-bottom:7px;}}
-      .io-top{{display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:4px;flex-wrap:wrap;}}
+      .io-top{{display:flex;align-items:center;gap:5px;font-size:13px;margin-bottom:4px;flex-wrap:wrap;}}
+      .io-u21{{font-size:9px;font-weight:800;padding:1px 4px;border-radius:4px;background:rgba(250,204,21,0.2);color:#facc15;}}
       .io-sub{{font-size:11.5px;color:#cbd5e1;}}
       .io-empty{{font-size:12px;color:#64748b;text-align:center;padding:16px 0;}}
       .tb-pos{{font-size:9.5px;font-weight:800;padding:2px 5px;border-radius:4px;}}
@@ -2098,7 +2433,7 @@ def render_club_inout_board(parsed_items: list, glogos: dict):
     </body></html>""", height=340, scrolling=True)
 
 def render_media_accuracy_report(ai_rows: list, hist_index: list):
-    """⑦ 기자·언론사별 이적설 적중률 성적표 (누적 루머·1년 아카이브·AI분석 교차 집계 + PNG + 블로그표)"""
+    """기자·언론사별 이적설 적중률 성적표 (누적 루머·1년 아카이브·AI분석 교차 집계 + PNG + 블로그표)"""
     if not hist_index and not ai_rows:
         st.info("구글 시트에 누적된 루머 및 AI 분석 기록이 쌓이면 언론사·기자별 적중률 성적표가 자동 집계됩니다.")
         return
@@ -2106,7 +2441,6 @@ def render_media_accuracy_report(ai_rows: list, hist_index: list):
     mode_opt = st.radio("📊 집계 기준", ["📰 언론사별 성적표", "🎙️ 1~3티어 기자별 성적표"], horizontal=True, key="acc_mode")
     by_journo = mode_opt.startswith("🎙️")
 
-    # 성사·임박 도달 이슈 & 루머 일축(오보) 이슈 세트 구축
     confirmed_issues, denied_issues = [], []
     for hi in (hist_index or []):
         stg = hi.get("stage", "")
@@ -2152,7 +2486,6 @@ def render_media_accuracy_report(ai_rows: list, hist_index: list):
             elif _matches_any(hi.get("tokens", set()), hi.get("clubs", set()), denied_issues):
                 st_row["denied_miss"] += 1
 
-    # AI분석 탭의 오피셜·루머일축도 보조 가산
     for ar in (ai_rows or []):
         if by_journo:
             continue
@@ -2272,7 +2605,7 @@ def render_media_accuracy_report(ai_rows: list, hist_index: list):
     </body></html>""", height=390, scrolling=True)
 
 def render_glossary_manager(gsheet_url: str, glossary_rows: list):
-    """⑥ 선수명·구단명 한글 표기 통일 사전 관리 UI (구글 시트 '표기사전' 탭 연동)"""
+    """선수명·구단명 한글 표기 통일 사전 관리 UI (구글 시트 '표기사전' 탭 연동)"""
     st.subheader("📖 선수명 · 구단명 한글 표기 통일 사전")
     st.caption("AI가 기사마다 다르게 번역하는 선수명·구단명(예: `교케레스 → 요케레스`, `레알 마드리드 → 레알마드리드`)을 등록하면 보드 표시·중복 묶기·신규 저장 시 자동 통일됩니다.")
 
@@ -2296,7 +2629,7 @@ def render_glossary_manager(gsheet_url: str, glossary_rows: list):
                     time.sleep(0.6)
                     st.rerun()
                 else:
-                    st.error("저장 실패: 최신 Code.gs(V8.8) 새 버전 배포 여부를 확인해 주세요.")
+                    st.error("저장 실패: 최신 Code.gs(V8.8+) 새 버전 배포 여부를 확인해 주세요.")
 
     if glossary_rows:
         st.markdown(f"**💾 구글 시트 `표기사전` 등록 항목 ({len(glossary_rows)}건)**")
@@ -2385,7 +2718,7 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         )
     with b2:
         if candidates:
-            st.caption("단일 선수 이적설·1~2티어 루머 일축만 최대 5건 자동 분석합니다. (표기 통일 사전·특수 조항·원소속팀 자동 적용)")
+            st.caption("단일 선수 이적설·1~2티어 루머 일축만 최대 5건 자동 분석합니다. (에이전트 커넥션·U-21·빅리그 입성·특수 조항 자동 추출)")
         else:
             st.caption("현재 대기 중인 미분석 주요 이적설이 없습니다.")
 
@@ -2398,7 +2731,7 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
             ok_cnt, skip_cnt = 0, 0
             for idx, item in enumerate(targets, start=1):
                 title_short = (item.get("title_ko") or item.get("title_en") or "")[:36]
-                prog.progress(idx / len(targets), text=f"[{idx}/{len(targets)}] 원문 분석 중: {title_short}...")
+                prog.progress(idx / len(targets), text=f"[{idx}/{len(targets)}] 원문 분석·에이전시 조회 중: {title_short}...")
                 try:
                     inf = fetch_article_body_enhanced(item["link"], item.get("summary_rss", ""))
                     ex_meta = f"{inf['method']} ({inf['chars']}자)"
@@ -2434,6 +2767,15 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         hide_invalid = st.checkbox("🧹 선수 미상 · 영입 구단 미정 · 재계약 숨김", value=True, key="tb_hide_invalid")
     with opt2:
         dedup_players = st.checkbox("🔗 동일 선수 중복 자동 묶기 (표기 통일 사전 적용)", value=True, key="tb_dedup_players")
+
+    # V8.9 전용 스카우팅 레이더 필터 3종
+    rf1, rf2, rf3 = st.columns(3)
+    with rf1:
+        only_stepup = st.checkbox("🚀 중소리그 ➔ 빅5 입성만 보기", value=False, key="tb_only_stepup")
+    with rf2:
+        only_u21 = st.checkbox("🌟 U-21 유망주만 보기", value=False, key="tb_only_u21")
+    with rf3:
+        only_agent = st.checkbox("🤝 에이전트 커넥션만 보기", value=False, key="tb_only_agent")
 
     visible_rows = []
     for rep in ai_rows:
@@ -2513,7 +2855,7 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
     with c3:
         clause_opt = st.selectbox("특수 조항", ["전체"] + [lbl for lbl, _ in SPECIAL_CLAUSE_RULES], key="tb_clause")
     with c4:
-        q = st.text_input("선수 / 구단 검색", placeholder="예: 알라바, 바디, 레알...", key="tb_query").strip().lower()
+        q = st.text_input("선수 / 구단 / 에이전시 검색", placeholder="예: 알라바, 멘데스, 스포르팅...", key="tb_query").strip().lower()
 
     all_parsed = []
     filtered_raw = []
@@ -2533,12 +2875,15 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         league = _detect_league(from_c, to_c)
 
         pos_text, detail_lines, plain_pts, ai_clauses = "", [], [], []
+        raw_ag, raw_ag_conn = "", ""
         raw_json = rep.get("분석JSON") or ""
         if raw_json:
             try:
                 parsed = json.loads(raw_json) if isinstance(raw_json, str) else raw_json
                 pos_text = parsed.get("age_pos") or ""
                 ai_clauses = parsed.get("clauses") or []
+                raw_ag = s_str(parsed.get("agency"))
+                raw_ag_conn = s_str(parsed.get("agent_connection"))
                 for pt in s_list(parsed.get("summary_points")):
                     detail_lines.append(f"• {s_esc(pt)}")
                     plain_pts.append(s_esc(pt))
@@ -2547,6 +2892,13 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
                     plain_pts.append(s_esc(parsed["scout_comment"]))
             except Exception:
                 pass
+
+        is_u21, u21_age = extract_u21_info(pos_text)
+        is_stepup, f_minor, t_big5 = detect_minor_to_big5(from_c, to_c)
+        stepup_lbl = f"{f_minor}➔{t_big5}" if is_stepup else ""
+        std_ag, pipe_note = match_agent_pipeline(raw_ag, to_c)
+        ag_conn = raw_ag_conn or pipe_note
+
         clauses = extract_special_clauses(f"{fee} {headline} {' '.join(plain_pts)}", ai_clauses)
         span_d = _estimate_span_days(player, hist_index or [])
         prob_pct, prob_lbl, prob_clr = calc_transfer_probability(tier_num, stage, 1, span_d)
@@ -2557,6 +2909,9 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         obj = {
             "player": player, "pos_text": pos_text, "from_c": from_c, "to_c": to_c,
             "stage": stage, "fee": fee, "fee_krw": fee_krw, "clauses": clauses,
+            "is_u21": is_u21, "u21_age": u21_age,
+            "is_stepup": is_stepup, "stepup_lbl": stepup_lbl,
+            "agency": std_ag, "agent_connection": ag_conn,
             "prob_pct": prob_pct, "prob_lbl": prob_lbl, "prob_clr": prob_clr, "span_days": span_d,
             "saved_full": saved_full, "short_date": short_date, "headline": headline,
             "source": source, "link": link, "tier_num": tier_num, "league": league,
@@ -2565,6 +2920,12 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         all_parsed.append(obj)
 
         if sel_date and saved_at != sel_date:
+            continue
+        if only_stepup and not is_stepup:
+            continue
+        if only_u21 and not is_u21:
+            continue
+        if only_agent and not (ag_conn or std_ag):
             continue
         if stage_opt != "전체":
             if stage_opt == "🚫 루머 일축" and not any(k in stage for k in ["일축", "오보", "부인"]): continue
@@ -2576,7 +2937,7 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
             continue
         if clause_opt != "전체" and clause_opt not in clauses:
             continue
-        if q and q not in f"{player} {from_c} {to_c} {headline} {source}".lower():
+        if q and q not in f"{player} {from_c} {to_c} {headline} {source} {std_ag} {ag_conn} {stepup_lbl}".lower():
             continue
         filtered_raw.append(obj)
 
@@ -2588,7 +2949,14 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
     for it in filtered_items:
         extras = it.get("extra_reports", [])
         dup_badge = f'<span class="tb-dup">+{len(extras)}매체</span>' if extras else ""
+        u21_badge = f'<span class="tb-u21" title="만 {it["u21_age"]}세 유망주">🌟 U-21</span>' if it.get("is_u21") else ""
+        ag_pill = f'<span class="tb-agent-pill" title="{s_esc(it["agency"])}">🤝 커넥션</span>' if it.get("agent_connection") else ""
+        step_badge = f'<div><span class="tb-stepup">🚀 빅리그 입성 ({s_esc(it["stepup_lbl"])})</span></div>' if it.get("is_stepup") else ""
         cl_html = _clause_badges_html(it.get("clauses"))
+        agent_html = ""
+        if it.get("agency"):
+            ag_desc = f" — {s_esc(it['agent_connection'])}" if it.get("agent_connection") else ""
+            agent_html = f'<div class="tb-agent-box">🤝 <b>에이전트 커넥션:</b> {s_esc(it["agency"])}{ag_desc}</div>'
         extra_html = ""
         if extras:
             ex_lines = "".join([
@@ -2603,8 +2971,8 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         row = (
             f'<details class="tb-row">'
             f'<summary class="tb-summary">'
-            f'<div class="tb-player">{_extract_pos_badge(it["pos_text"])}<span>{s_esc(it["player"])}</span>{dup_badge}</div>'
-            f'<div class="tb-route">{_club_with_logo_b64(it["from_c"], glogos)} <span class="tb-arrow">➔</span> {_club_with_logo_b64(it["to_c"], glogos)}</div>'
+            f'<div class="tb-player">{_extract_pos_badge(it["pos_text"])}<span>{s_esc(it["player"])}</span>{u21_badge}{ag_pill}{dup_badge}</div>'
+            f'<div class="tb-route"><div class="tb-route-main">{_club_with_logo_b64(it["from_c"], glogos)} <span class="tb-arrow">➔</span> {_club_with_logo_b64(it["to_c"], glogos)}</div>{step_badge}</div>'
             f'<div>{_stage_badge_html(it["stage"])}</div>'
             f'<div>{_prob_gauge_html(it["prob_pct"], it["prob_lbl"], it["prob_clr"])}</div>'
             f'<div class="tb-fee">{s_esc(it["fee_krw"])}{("<div>" + cl_html + "</div>") if cl_html else ""}</div>'
@@ -2613,6 +2981,7 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
             f'</summary>'
             f'<div class="tb-body">'
             f'<div>{it["detail_html"]}</div>'
+            f'{agent_html}'
             f'{extra_html}'
             f'<div class="tb-meta"><span>리그: <b>{s_esc(it["league"])}</b></span><span>성사 확률: <b style="color:{it["prob_clr"]};">{it["prob_pct"]}% ({s_esc(it["prob_lbl"])})</b></span><span>추적 기간: <b>{it["span_days"]}일</b></span><span>출처: <b>{s_esc(src_disp)}</b></span>{link_html}</div>'
             f'</div>'
@@ -2625,9 +2994,18 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
     else:
         st.markdown(f'<div class="tb-wrap">{"".join(rows_html)}</div>', unsafe_allow_html=True)
 
-    # ⑤ 🛒 보드 포스팅 장바구니 (원하는 선수만 골라 기획 포스팅 생성)
+    # 🛒 보드 포스팅 장바구니
     export_items = filtered_items
     export_title = ""
+    if only_stepup and only_u21:
+        export_title = "🚀 중소리그 ➔ 빅5 리그 입성 U-21 유망주 이적설"
+    elif only_stepup:
+        export_title = "🚀 중소리그 ➔ 유럽 5대 빅리그 입성 레이더"
+    elif only_u21:
+        export_title = "🌟 유럽 이적시장 U-21 원더키드 유망주 특집"
+    elif only_agent:
+        export_title = "🤝 에이전트 커넥션 주목 이적설 모음"
+
     if filtered_items:
         st.write("")
         cart_opts = []
@@ -2649,7 +3027,7 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
             with cc1:
                 cart_title = st.text_input(
                     "🏷️ 기획 포스팅 맞춤 제목 (PNG 헤더 · 블로그 AI 문구에 자동 반영)",
-                    placeholder="예: 이번 주 EPL 공격수 빅딜 이적설 4인방 총정리",
+                    placeholder="예: 포르투갈·네덜란드 리그에서 빅5로 향하는 U-21 유망주 4인방",
                     key="tb_cart_title",
                 )
             with cc2:
@@ -2662,10 +3040,11 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
                 )
             if use_cart_only and chosen_cart:
                 export_items = [cart_map[x] for x in chosen_cart]
-                export_title = cart_title.strip()
+                if cart_title.strip():
+                    export_title = cart_title.strip()
                 st.success(f"🛒 장바구니 모드 활성 중 — 선택한 **{len(export_items)}명**만 아래 카페 PNG와 블로그 표에 출력됩니다.")
 
-    # ① 보드 항목 전체 편집 · 삭제 (구글 시트 AI분석 탭 즉시 반영)
+    # ⚙️ 보드 항목 전체 편집 · 삭제
     st.write("")
     with st.expander("⚙️ 보드 항목 전체 편집 · 선택 삭제 (선수명·구단·이적료·단계·특수조항·헤드라인 즉시 수정)"):
         if not is_valid_webhook(gsheet_url):
@@ -2738,7 +3117,7 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
                             time.sleep(0.7)
                             st.rerun()
                         else:
-                            st.error("수정 실패: 최신 Apps Script(Code.gs V8.8) 새 버전 배포 여부를 확인해 주세요.")
+                            st.error("수정 실패: 최신 Apps Script(Code.gs V8.8+) 새 버전 배포 여부를 확인해 주세요.")
             with tab_del:
                 del_targets = st.multiselect("삭제할 항목 선택 (숨겨진 미상·재계약 행 포함)", labels, key="tb_del_sel")
                 if st.button(f"🗑️ 선택한 {len(del_targets)}건 시트에서 영구 삭제", disabled=(len(del_targets) == 0), use_container_width=True, key="tb_btn_del_run"):
@@ -2749,7 +3128,7 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
                         time.sleep(0.7)
                         st.rerun()
                     else:
-                        st.error("삭제 실패: 최신 Apps Script(Code.gs V8.8) 새 버전 배포 여부를 확인해 주세요.")
+                        st.error("삭제 실패: 최신 Apps Script(Code.gs V8.8+) 새 버전 배포 여부를 확인해 주세요.")
 
     if export_items or all_parsed or hist_index:
         st.write("")
@@ -2836,6 +3215,7 @@ with st.sidebar:
         fetch_all.clear(); load_gdrive_logos.clear(); get_logo_bytes.clear()
         get_available_models.clear(); gsheet_load.clear()
         resolve_real_url.clear(); fetch_article_body_enhanced.clear()
+        resolve_player_current_club.clear(); resolve_player_agency.clear()
         st.session_state["_ai_synced"] = False
         st.session_state.pop("_gs_saved_links", None)
         if auto_refresh: st.session_state["next_refresh_ts"] = time.time() + 600
@@ -2919,8 +3299,8 @@ if include_archive_1y and gs_archives:
         })
         arch_1y_cnt += 1
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V8.8")
-st.caption("성사 확률 게이지 · 🚫 루머 일축 팩트체크 · 📑 특수 계약 조항 · 🛒 포스팅 장바구니 · 📖 표기 통일 사전 · 📊 적중률 성적표")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V8.9")
+st.caption("🤝 에이전트 커넥션 · 🚀 중소리그➔빅5 입성 · 🌟 U-21 유망주 · 성사 확률 게이지 · 🚫 루머 일축 · 🛒 장바구니")
 
 q_clubs = ["전체", "아스널", "맨시티", "맨유", "리버풀", "첼시", "토트넘", "레알마드리드", "바르셀로나", "바이에른뮌헨"]
 q_cols = st.columns(len(q_clubs))
@@ -3191,10 +3571,23 @@ def render_list(items: list, prefix: str):
                 ai_badge = f'<span class="badge-ai">🤖 {"통합 AI분석" if ai_data.get("is_multi") else "AI분석됨"}</span>' if ai_data else ""
                 stg_html = '<span class="badge-deny">🚫 루머 일축</span>' if item["stage"] == "루머 일축" else f'<span class="badge-stage">{s_esc(item["stage"])}</span>'
                 cl_html = "".join([f'<span class="badge-clause">📑 {s_esc(cl)}</span>' for cl in item.get("clauses", [])[:3]])
+
+                u21_html, step_html, ag_html = "", "", ""
+                if ai_data:
+                    is_u21, u21_age = extract_u21_info(ai_data.get("age_pos", ""))
+                    if is_u21:
+                        u21_html = f'<span class="badge-u21">🌟 U-21 ({u21_age}세)</span>'
+                    is_stepup, f_m, t_b5 = detect_minor_to_big5(ai_data.get("from_club", ""), ai_data.get("to_club", ""))
+                    if is_stepup:
+                        step_html = f'<span class="badge-stepup">🚀 빅리그 입성 ({s_esc(f_m)}➔{s_esc(t_b5)})</span>'
+                    std_ag, pipe_note = match_agent_pipeline(ai_data.get("agency", ""), ai_data.get("to_club", ""))
+                    if std_ag and (s_str(ai_data.get("agent_connection")) or pipe_note):
+                        ag_html = f'<span class="badge-journo" style="background:rgba(245,158,11,0.18);color:#fbbf24;">🤝 {s_esc(std_ag.split("(")[0].strip())}</span>'
+
                 fee_disp = format_fee_with_krw(item["fee"])
                 st.markdown(
                     f'<div class="tier-bar-{item["tier"]}"><div class="rumor-header">'
-                    f'<span class="badge {tm["css"]}">{tm["badge"]}</span>{stg_html}{cl_html}'
+                    f'<span class="badge {tm["css"]}">{tm["badge"]}</span>{stg_html}{u21_html}{step_html}{ag_html}{cl_html}'
                     f'{ai_badge}{up_html}{h_html}<span class="badge-src">{s_esc(item["source"])}</span>{c_html}{j_html}</div>'
                     f'<div class="rumor-title">{s_esc(item["title_ko"])}</div>'
                     f'<div class="rumor-meta">🌐 {s_esc(item["title_en"])} &nbsp;|&nbsp; 💰 {s_esc(fee_disp)} &nbsp;|&nbsp; 🕒 {s_esc(item["rel_time"])} &nbsp;|&nbsp; '
@@ -3230,7 +3623,7 @@ def render_list(items: list, prefix: str):
                     ):
                         if not gemini_key: st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
                         else:
-                            with st.spinner("원문 해독·우회 추출 및 AI 분석 중..."):
+                            with st.spinner("원문 해독·우회 추출 및 AI·에이전시 분석 중..."):
                                 if manual_txt.strip():
                                     body_txt = manual_txt.strip()[:5000]
                                     ex_meta = f"수동 복붙 원문 ({len(body_txt)}자)"
@@ -3419,4 +3812,4 @@ with tab_hist:
                             st.rerun()
                         else:
                             st.error("삭제 처리에 실패했습니다. 최신 Apps Script(Code.gs)가 배포되었는지 확인해 주세요.")
-# ==================== PART 3 끝 (app.py V8.8 완성) ====================
+# ==================== PART 3 끝 (app.py V8.9 완성) ====================
