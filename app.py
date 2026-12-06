@@ -12,7 +12,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V8.6", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V8.7", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 DEFAULT_GSHEET_WEBHOOK = "https://script.google.com/macros/s/AKfycbygPm4utXrNGpeDv1waZsaOuaNnS-NFznvre-1PO4wgWCvL1jXd9Ze87ZjuMPyW4uPw/exec"
@@ -84,6 +84,50 @@ def make_csv_bytes(rows: list) -> bytes:
     for r in rows:
         writer.writerow({k: r.get(k, "") for k in headers})
     return buf.getvalue().encode("utf-8-sig")
+
+def format_fee_with_krw(fee_text: str) -> str:
+    """유로/파운드/달러 이적료·주급에 한화(약 OOO억 원) 자동 환산 병기"""
+    txt = s_str(fee_text).strip()
+    if not txt or "원" in txt or "억" in txt:
+        return txt
+    rates = {"€": 1500, "eur": 1500, "euro": 1500, "euros": 1500, "유로": 1500,
+             "£": 1780, "gbp": 1780, "pound": 1780, "pounds": 1780, "파운드": 1780,
+             "$": 1400, "usd": 1400, "dollar": 1400, "dollars": 1400, "달러": 1400}
+    krw = 0.0
+
+    # 1) €70m, £26.5m, $150k, €1.2bn 등 영문 표기
+    m1 = re.search(r"([€£$])\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(bn|billion|m|million|k)?\b", txt, re.I)
+    if m1:
+        sym, num_s, unit = m1.group(1), m1.group(2).replace(",", ""), (m1.group(3) or "").lower()
+        val = float(num_s)
+        mult = 1e9 if unit in ("bn", "billion") else (1e6 if unit in ("m", "million") else (1e3 if unit == "k" else 1.0))
+        krw = val * mult * rates[sym]
+
+    # 2) 70m euros, 26 million pounds 등
+    if krw <= 0:
+        m2 = re.search(r"(\d+(?:,\d{3})*(?:\.\d+)?)\s*(bn|billion|m|million|k)?\s*(euros?|eur|pounds?|gbp|dollars?|usd)\b", txt, re.I)
+        if m2:
+            num_s, unit, cur = m2.group(1).replace(",", ""), (m2.group(2) or "").lower(), m2.group(3).lower()
+            val = float(num_s)
+            mult = 1e9 if unit in ("bn", "billion") else (1e6 if unit in ("m", "million") else (1e3 if unit == "k" else 1.0))
+            krw = val * mult * rates.get(cur, 1500)
+
+    # 3) 2,600만 파운드, 7,000만 유로, 15만 파운드 등 한글 표기
+    if krw <= 0:
+        m3 = re.search(r"(\d+(?:,\d{3})*(?:\.\d+)?)\s*(억|만)?\s*(유로|파운드|달러)", txt)
+        if m3:
+            num_s, unit, cur = m3.group(1).replace(",", ""), (m3.group(2) or ""), m3.group(3)
+            val = float(num_s)
+            mult = 1e8 if unit == "억" else (1e4 if unit == "만" else 1.0)
+            krw = val * mult * rates[cur]
+
+    if krw >= 1e8:
+        eok = krw / 1e8
+        krw_str = f"{eok:,.1f}억 원" if eok < 10 else f"{int(round(eok)):,}억 원"
+        return f"{txt} (약 {krw_str})"
+    if krw >= 1e7:
+        return f"{txt} (약 {int(round(krw / 1e4)):,}만 원)"
+    return txt
 
 FEEDS = {
     "🎙️ 로마노 속보 (Romano)": {"url": "https://news.google.com/rss/search?q=%22Fabrizio+Romano%22+transfer&hl=en-GB&gl=GB&ceid=GB:en", "tier": 1, "note": "파브리지오 로마노"},
@@ -202,6 +246,7 @@ CLUB_DB = {
     "roma": ("AS로마", ["as로마", "로마"], "https://a.espncdn.com/i/teamlogos/soccer/500/104.png"),
     "lazio": ("라치오", ["라치오"], "https://a.espncdn.com/i/teamlogos/soccer/500/112.png"),
     "atalanta": ("아탈란타", ["아탈란타"], "https://a.espncdn.com/i/teamlogos/soccer/500/105.png"),
+    "parma": ("파르마", ["파르마", "parma"], "https://a.espncdn.com/i/teamlogos/soccer/500/115.png"),
     "udinese": ("우디네세", ["우디네세", "udinese"], "https://a.espncdn.com/i/teamlogos/soccer/500/118.png"),
     "psg": ("PSG", ["psg", "파리생제르맹"], "https://a.espncdn.com/i/teamlogos/soccer/500/160.png"),
     "paris saint-germain": ("PSG", ["psg", "파리생제르맹"], "https://a.espncdn.com/i/teamlogos/soccer/500/160.png"),
@@ -241,8 +286,9 @@ CLUB_LEAGUE_MAP = {
     "울버햄튼": "EPL", "노팅엄": "EPL", "본머스": "EPL", "번리": "EPL", "리즈": "EPL", "레스터": "EPL", "선덜랜드": "EPL",
     "레알마드리드": "라리가", "레알 마드리드": "라리가", "바르셀로나": "라리가", "아틀레티코": "라리가",
     "세비야": "라리가", "빌바오": "라리가", "소시에다드": "라리가", "베티스": "라리가", "비야레알": "라리가",
-    "유벤투스": "세리에A", "AC밀란": "세리에A", "인터밀란": "세리에A", "인테르": "세리에A", "나폴리": "세리에A",
-    "AS로마": "세리에A", "로마": "세리에A", "라치오": "세리에A", "아탈란타": "세리에A", "우디네세": "세리에A", "피오렌티나": "세리에A",
+    "유벤투스": "세리에A", "AC밀란": "세리에A", "AC 밀란": "세리에A", "인터밀란": "세리에A", "인테르": "세리에A",
+    "나폴리": "세리에A", "AS로마": "세리에A", "로마": "세리에A", "라치오": "세리에A", "아탈란타": "세리에A",
+    "파르마": "세리에A", "우디네세": "세리에A", "피오렌티나": "세리에A",
     "바이에른뮌헨": "분데스리가", "바이에른": "분데스리가", "뮌헨": "분데스리가", "도르트문트": "분데스리가",
     "레버쿠젠": "분데스리가", "라이프치히": "분데스리가", "프랑크푸르트": "분데스리가", "슈투트가르트": "분데스리가",
     "PSG": "리그1", "파리생제르맹": "리그1", "마르세유": "리그1", "리옹": "리그1", "모나코": "리그1", "릴": "리그1",
@@ -401,6 +447,28 @@ def gsheet_save_ai_report(url: str, item: dict, ai: dict) -> bool:
         ai["_sheet_err"] = ""
         return True
     ai["_sheet_err"] = (res or {}).get("message", "응답 없음")
+    return False
+
+def gsheet_delete_ai_reports(url: str, links: list) -> int:
+    if not is_valid_webhook(url) or not links:
+        return 0
+    res = gsheet_post(url, {"action": "delete_ai_reports", "links": links})
+    if res and res.get("status") == "ok":
+        gsheet_load.clear()
+        for lnk in links:
+            st.session_state.get("ai_reports", {}).pop(lnk, None)
+        return int(res.get("deleted", 0))
+    return -1
+
+def gsheet_update_ai_stage(url: str, link: str, new_stage: str) -> bool:
+    if not is_valid_webhook(url) or not link or not new_stage:
+        return False
+    res = gsheet_post(url, {"action": "update_ai_stage", "link": link, "new_stage": new_stage})
+    if res and res.get("status") == "ok":
+        gsheet_load.clear()
+        if link in st.session_state.get("ai_reports", {}):
+            st.session_state["ai_reports"][link]["stage"] = new_stage
+        return True
     return False
 
 def gsheet_cleanup_records(url: str, action: str, cutoff_str: str, season_label: str = "", include_ai: bool = False):
@@ -748,6 +816,22 @@ JSON 키:
         return res, err
     return None, err or "통합 AI 분석 실패"
 
+def generate_board_blog_copy(api_key: str, mode: str, items: list, date_kr: str):
+    """네이버 유사문서·저품질 방지용 매번 새로운 서론·총평·검색 유입 제목 3개 생성"""
+    lines = "\n".join([f"- {it['player']} ({it['from_c']} -> {it['to_c']} | {it['stage']} | {it['fee_krw']}): {it['headline']}" for it in items[:10]])
+    prompt = f"""네이버 블로그 상위노출·유사문서 방지에 능숙한 축구 전문 에디터로서 아래 {date_kr} 이적 동향 목록을 바탕으로 매번 신선한 문체의 블로그 서론·마무리·추천 제목 3개를 단일 JSON 객체({{...}})로 작성하세요.
+상투적인 인사말을 피하고, 실제 등장하는 선수명과 구단명을 자연스럽게 녹여 쓰세요.
+[이적 동향]
+{lines}
+JSON 키:
+{{"titles":["검색 유입용 제목 1","호기심 유발 제목 2","핵심 요약형 제목 3"],"intro":"2~3문장의 자연스러운 도입부","outro":"2~3문장의 관전 총평 및 댓글 유도 마무리","hashtags":"#해외축구 #이적시장 등 본문 선수/구단 포함 7개"}}"""
+    res, used, err = call_gemini(api_key, mode, prompt, True)
+    if isinstance(res, list) and res and isinstance(res[0], dict): res = res[0]
+    if isinstance(res, dict):
+        res["_used_model"] = used
+        return res, err
+    return None, err or "블로그 문구 생성 실패"
+
 def generate_timeline_blog(api_key: str, mode: str, keyword: str, records: list):
     lines = "\n".join([f"- [{r['date_str']} | {r['tier']} | {r['source']} | {r['stage']}] {r['title_ko']}" for r in records[:25]])
     prompt = f"""유럽 축구 전문 블로거로서 '{keyword}' 관련 누적 이적설 기록을 날짜순 타임라인으로 요약해 단일 JSON 객체({{...}})로만 응답하세요.
@@ -1013,7 +1097,8 @@ def build_cafe_post(item: dict, ai: dict = None) -> str:
     if ai:
         p_name = s_str(ai.get("player_name"), "선수")
         f_club, t_club = s_str(ai.get("from_club"), "원소속팀"), s_str(ai.get("to_club"), "영입구단")
-        stg_v, fee_v = s_str(ai.get("stage"), item["stage"]), s_str(ai.get("fee"), item["fee"])
+        stg_v = s_str(ai.get("stage"), item["stage"])
+        fee_v = format_fee_with_krw(s_str(ai.get("fee"), item["fee"]))
         head = s_str(ai.get("headline_ko"), item["title_ko"])
         cmt = s_str(ai.get("scout_comment"), tm["comment"])
         pts = "\n".join([f"• {p}" for p in s_list(ai.get("summary_points"))])
@@ -1069,7 +1154,8 @@ def render_blog_table(item: dict, ai: dict, card_idx: str):
     tm = TIER_META[item["tier"]]
     p_name, age_pos = s_str(ai.get("player_name"), "선수명"), s_str(ai.get("age_pos"), "포지션 미상")
     f_club, t_club = s_str(ai.get("from_club"), "원소속팀"), s_str(ai.get("to_club"), "영입구단")
-    fee_v, stg_v = s_str(ai.get("fee"), item["fee"]), s_str(ai.get("stage"), item["stage"])
+    fee_v = format_fee_with_krw(s_str(ai.get("fee"), item["fee"]))
+    stg_v = s_str(ai.get("stage"), item["stage"])
     head1, head2 = s_str(ai.get("headline_ko"), item["title_ko"]), s_str(ai.get("title_alt"), f"[{stg_v}] {p_name}, {t_club} 이적설 핵심 정리")
     pts_li = "".join([f"<li style='margin-bottom:4px;'>{s_esc(p)}</li>" for p in s_list(ai.get("summary_points"))])
     cmt = s_str(ai.get("scout_comment"), tm["comment"])
@@ -1127,7 +1213,8 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
     if ai:
         p_name, age_pos = s_str(ai.get("player_name"), "선수명"), s_str(ai.get("age_pos"), "포지션 미상")
         f_club, t_club = s_str(ai.get("from_club"), "원소속팀"), s_str(ai.get("to_club"), "영입구단")
-        fee_v, stg_v = s_str(ai.get("fee"), item["fee"]), s_str(ai.get("stage"), item["stage"])
+        fee_v = format_fee_with_krw(s_str(ai.get("fee"), item["fee"]))
+        stg_v = s_str(ai.get("stage"), item["stage"])
         head = s_str(ai.get("headline_ko"), item["title_ko"])
         cmt = s_str(ai.get("scout_comment"), tm["comment"])
         if ai.get("source_comparison"):
@@ -1141,7 +1228,7 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
         ai_tag = f"🔥 통합 교차검증 ({len(ai.get('merged_sources', []))}개 매체)" if ai.get("is_multi") else f"✨ AI 원문 분석 ({s_str(ai.get('_used_model'), 'Gemini')})"
     else:
         p_name, age_pos = item["title_ko"], f"{item['source']} 보도"
-        fee_v, stg_v, head, cmt = item["fee"], item["stage"], item["title_en"], tm["comment"]
+        fee_v, stg_v, head, cmt = format_fee_with_krw(item["fee"]), item["stage"], item["title_en"], tm["comment"]
         pts_html = "<li>[✨ 단일 원문 AI 요약] 버튼을 누르면 원문 본문을 해독·추출해 핵심 팩트를 자동으로 채웁니다.</li>"
         route_html = f"🏟️ {s_esc(' · '.join(c[0] for c in item.get('clubs', [])) or '유럽 이적시장')}"
         main_logo, ai_tag = logo_bytes, "기본 리포트 모드"
@@ -1186,7 +1273,7 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
         </div>
         <div class="g4">
           <div class="st"><div style="font-size:11px;color:#94a3b8;">공신력</div><div style="font-size:14px;font-weight:800;color:{accent};">TIER {item['tier']}</div></div>
-          <div class="st"><div style="font-size:11px;color:#94a3b8;">이적료/조건</div><div style="font-size:14px;font-weight:800;color:#38bdf8;">{s_esc(fee_v)}</div></div>
+          <div class="st"><div style="font-size:11px;color:#94a3b8;">이적료/조건</div><div style="font-size:13px;font-weight:800;color:#38bdf8;">{s_esc(fee_v)}</div></div>
           <div class="st"><div style="font-size:11px;color:#94a3b8;">진행 단계</div><div style="font-size:14px;font-weight:800;color:#34d399;">{s_esc(stg_v)}</div></div>
           <div class="st"><div style="font-size:11px;color:#94a3b8;">보도 시각</div><div style="font-size:14px;font-weight:800;">{s_esc(item['rel_time'])}</div></div>
         </div>
@@ -1201,7 +1288,8 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
 def render_blog_thumb(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: dict = None):
     tm = TIER_META[item["tier"]]; accent = tm["color"]
     title_main = s_str(ai.get("headline_ko"), item["title_ko"]) if ai else item["title_ko"]
-    sub_main = f"{s_str(ai.get('from_club'))} ➔ {s_str(ai.get('to_club'))} · {s_str(ai.get('fee'), item['fee'])}" if ai else f"{item['source']} · {item['stage']}"
+    fee_disp = format_fee_with_krw(s_str(ai.get("fee"), item["fee"])) if ai else format_fee_with_krw(item["fee"])
+    sub_main = f"{s_str(ai.get('from_club'))} ➔ {s_str(ai.get('to_club'))} · {fee_disp}" if ai else f"{item['source']} · {item['stage']}"
     f_logo = get_logo_by_name(ai.get("from_club", ""), glogos) if ai else None
     t_logo = (get_logo_by_name(ai.get("to_club", ""), glogos) if ai else None) or logo_bytes
     logos_html = ""
@@ -1229,20 +1317,21 @@ def render_blog_thumb(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: d
       <button class="btn" onclick="html2canvas(document.getElementById('{tid}'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='blog_thumb_{card_idx}.png';a.href=c.toDataURL();a.click();}})">🖼️ 블로그 대표 썸네일 PNG 저장</button>
     </body></html>""", height=395, scrolling=False)
 
-# ================= ⚡ 이적 보드 탭 (V8.6.6: 미상·미정·재계약 완전 필터 + 달력 + 카페PNG + 블로그표) =================
+# ================= ⚡ 이적 보드 탭 V8.7 (6대 기능 통합) =================
 TRANSFER_BOARD_CSS = """<style>
 .tb-wrap { display: flex; flex-direction: column; gap: 7px; margin-top: 8px; }
 .tb-row { background: #0f172a; border: 1px solid #1e293b; border-radius: 11px; padding: 11px 15px; color: #e2e8f0; transition: border-color 0.15s; }
 .tb-row:hover { border-color: #334155; }
-.tb-summary { display: grid; grid-template-columns: 1.55fr 2.25fr 0.9fr 1.0fr 0.7fr 2.4fr; align-items: center; gap: 10px; cursor: pointer; list-style: none; }
+.tb-summary { display: grid; grid-template-columns: 1.55fr 2.2fr 0.85fr 1.25fr 0.65fr 2.3fr; align-items: center; gap: 10px; cursor: pointer; list-style: none; }
 .tb-summary::-webkit-details-marker { display: none; }
-.tb-player { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 14px; color: #f8fafc; }
+.tb-player { display: flex; align-items: center; gap: 7px; font-weight: 800; font-size: 14px; color: #f8fafc; flex-wrap: wrap; }
 .tb-pos { font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; min-width: 28px; text-align: center; letter-spacing: 0.3px; }
 .pos-fw { background: #7f1d1d; color: #fecaca; }
 .pos-mf { background: #14532d; color: #bbf7d0; }
 .pos-df { background: #1e3a8a; color: #bfdbfe; }
 .pos-gk { background: #78350f; color: #fde68a; }
 .pos-etc { background: #334155; color: #e2e8f0; }
+.tb-dup { font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 999px; background: rgba(56,189,248,0.18); color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); }
 .tb-route { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #cbd5e1; flex-wrap: wrap; }
 .tb-logo { width: 22px; height: 22px; object-fit: contain; vertical-align: middle; }
 .tb-arrow { color: #10b981; font-weight: 900; }
@@ -1251,10 +1340,12 @@ TRANSFER_BOARD_CSS = """<style>
 .st-imminent { background: #7c2d12; color: #fdba74; border: 1px solid #ea580c; }
 .st-nego { background: #1e3a8a; color: #93c5fd; border: 1px solid #2563eb; }
 .st-rumor { background: #334155; color: #cbd5e1; border: 1px solid #475569; }
-.tb-fee { font-size: 12px; color: #94a3b8; }
+.tb-fee { font-size: 12px; color: #38bdf8; font-weight: 600; }
 .tb-date { font-size: 12px; color: #94a3b8; white-space: nowrap; }
 .tb-head { font-size: 13px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tb-body { margin-top: 10px; padding-top: 10px; border-top: 1px solid #1e293b; font-size: 13px; line-height: 1.65; color: #cbd5e1; }
+.tb-extra { margin-top: 9px; padding: 8px 11px; background: rgba(30,41,59,0.55); border-left: 3px solid #38bdf8; border-radius: 6px; font-size: 12px; color: #cbd5e1; }
+.tb-extra a { color: #38bdf8; text-decoration: none; }
 .tb-meta { margin-top: 8px; font-size: 12px; color: #94a3b8; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
 .tb-meta a { color: #38bdf8; text-decoration: none; font-weight: 700; }
 .tb-meta a:hover { text-decoration: underline; }
@@ -1289,11 +1380,20 @@ def _detect_league(from_club: str, to_club: str) -> str:
             return league
     return "기타"
 
-def _club_with_logo_b64(club_name: str, glogos: dict) -> str:
+def _club_with_logo_b64(club_name: str, glogos: dict, size: int = 22) -> str:
     name = (club_name or "미정").strip()
     l_bytes = get_logo_by_name(name, glogos)
-    img = f'<img class="tb-logo" src="data:image/png;base64,{base64.b64encode(l_bytes).decode()}" alt="">' if l_bytes else ""
+    img = f'<img class="tb-logo" style="width:{size}px;height:{size}px;" src="data:image/png;base64,{base64.b64encode(l_bytes).decode()}" alt="">' if l_bytes else ""
     return f"<span>{s_esc(name)}</span>{img}"
+
+def _norm_club(name: str) -> str:
+    return re.sub(r"\s+", "", (name or "").strip()).lower()
+
+def _tier_num_from_str(t_str: str) -> int:
+    s = str(t_str or "")
+    if "1" in s: return 1
+    if "2" in s: return 2
+    return 3
 
 def _is_clean_transfer_fields(player_name: str, from_club: str, to_club: str, stage: str) -> bool:
     """단일 선수 + 구체적 영입 구단 + 비재계약 여부 엄격 판별"""
@@ -1311,77 +1411,223 @@ def _is_clean_transfer_fields(player_name: str, from_club: str, to_club: str, st
         "영입구단", "영입 구단", "유럽", "사우디", "복수", "다수", "여러", "타 구단", "빅클럽"
     )):
         return False
-    if f_c and f_c.replace(" ", "").lower() == t_c.replace(" ", "").lower():
+    if f_c and _norm_club(f_c) == _norm_club(t_c):
         return False
     return True
 
-def render_board_png_export(filtered_items: list, glogos: dict, selected_date: str = ""):
-    """카페 업로드용 이적 보드 PNG 이미지 생성기"""
-    date_lbl = selected_date.replace("-", ".") if selected_date else datetime.now(KST).strftime("%Y.%m.%d")
-    rows_png = []
-    for it in filtered_items[:12]:
-        rows_png.append(
-            f'<div class="p-row">'
-            f'<div class="p-player">{_extract_pos_badge(it["pos_text"])}<span>{s_esc(it["player"])}</span></div>'
-            f'<div class="p-route">{_club_with_logo_b64(it["from_c"], glogos)} <span class="p-arrow">➔</span> {_club_with_logo_b64(it["to_c"], glogos)}</div>'
-            f'<div>{_stage_badge_html(it["stage"])}</div>'
-            f'<div class="p-fee">{s_esc(it["fee"])}</div>'
-            f'<div class="p-head">{s_esc(it["headline"])}</div>'
-            f'</div>'
-        )
-    h_est = min(900, 180 + len(rows_png) * 58)
-    components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
-    <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
-    <style>
-      body{{margin:0;padding:6px;background:transparent;font-family:-apple-system,BlinkMacSystemFont,"Malgun Gothic",sans-serif;color:#f8fafc;}}
-      .board{{background:linear-gradient(160deg,#0b1120 0%,#111c33 100%);border:1px solid #1e293b;border-radius:16px;padding:20px;max-width:920px;}}
-      .b-hdr{{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid #1e293b;}}
-      .b-ttl{{font-size:18px;font-weight:900;color:#fff;}}
-      .b-sub{{font-size:12px;color:#38bdf8;font-weight:700;}}
-      .p-row{{display:grid;grid-template-columns:1.45fr 2.2fr 0.85fr 1.1fr 2.4fr;align-items:center;gap:10px;padding:10px 12px;background:rgba(15,23,42,0.85);border:1px solid #1e293b;border-radius:10px;margin-bottom:7px;}}
-      .p-player{{display:flex;align-items:center;gap:7px;font-weight:800;font-size:13.5px;color:#fff;}}
-      .tb-pos{{font-size:10px;font-weight:800;padding:2px 6px;border-radius:4px;min-width:26px;text-align:center;}}
-      .pos-fw{{background:#7f1d1d;color:#fecaca;}}.pos-mf{{background:#14532d;color:#bbf7d0;}}.pos-df{{background:#1e3a8a;color:#bfdbfe;}}.pos-gk{{background:#78350f;color:#fde68a;}}.pos-etc{{background:#334155;color:#e2e8f0;}}
-      .p-route{{display:flex;align-items:center;gap:5px;font-size:12.5px;color:#e2e8f0;flex-wrap:wrap;}}
-      .tb-logo{{width:20px;height:20px;object-fit:contain;vertical-align:middle;}}
-      .p-arrow{{color:#10b981;font-weight:900;}}
-      .tb-badge{{display:inline-block;font-size:10.5px;font-weight:800;padding:3px 8px;border-radius:6px;}}
-      .st-official{{background:#065f46;color:#6ee7b7;}}.st-imminent{{background:#7c2d12;color:#fdba74;}}.st-nego{{background:#1e3a8a;color:#93c5fd;}}.st-rumor{{background:#334155;color:#cbd5e1;}}
-      .p-fee{{font-size:11.5px;color:#94a3b8;}}
-      .p-head{{font-size:12px;color:#cbd5e1;line-height:1.35;}}
-      .btn{{margin-top:10px;background:#2563eb;color:#fff;border:none;border-radius:8px;padding:9px 18px;font-size:13px;font-weight:800;cursor:pointer;}}
-    </style></head><body>
-      <div id="cafe-board" class="board">
-        <div class="b-hdr">
-          <div class="b-ttl">⚽ 유럽 축구 이적시장 핵심 현황판</div>
-          <div class="b-sub">{date_lbl} 기준 · {len(rows_png)}건</div>
-        </div>
-        {"".join(rows_png)}
-      </div>
-      <button class="btn" onclick="html2canvas(document.getElementById('cafe-board'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='transfer_board_{date_lbl}.png';a.href=c.toDataURL();a.click();}})">📸 카페용 이적 보드 PNG 저장</button>
-    </body></html>""", height=h_est, scrolling=True)
+def _deduplicate_board_items(items: list) -> list:
+    """① 동일 선수 중복 자동 묶기 (최고 티어·높은 단계·최신순 대표 1줄 + 추가 보도 아코디언 묶음)"""
+    groups = {}
+    order = []
+    for it in items:
+        key = re.sub(r"\s+", "", (it.get("player") or "").strip()).lower()
+        if not key:
+            key = it.get("link") or str(len(order))
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(it)
 
-def render_board_blog_table(filtered_items: list, selected_date: str = ""):
-    """네이버 블로그·티스토리 저품질 방지용 깔끔한 표 (외부 링크 스팸 제거 + 자연어 서론/마무리)"""
+    merged = []
+    for key in order:
+        grp = groups[key]
+        if len(grp) == 1:
+            it = dict(grp[0])
+            it["extra_reports"] = []
+            merged.append(it)
+        else:
+            # 티어 높음(숫자 작음) > 진행단계 높음 > 최신순 우선
+            def _rank_item(x):
+                stg = x.get("stage", "")
+                sr = 5 if any(k in stg for k in ("확정", "오피셜")) else (4 if "임박" in stg else (3 if any(k in stg for k in ("오퍼", "협상")) else 1))
+                return (x.get("tier_num", 3), -sr, -(int(re.sub(r"\D", "", x.get("saved_full", "0")) or "0")))
+            sorted_grp = sorted(grp, key=_rank_item)
+            rep = dict(sorted_grp[0])
+            rep["extra_reports"] = sorted_grp[1:]
+            # 모든 출처를 합쳐 표기용으로 보관
+            all_srcs = list(dict.fromkeys([x["source"] for x in sorted_grp if x.get("source")]))
+            rep["merged_source_lbl"] = ", ".join(all_srcs[:3]) + (f" 외 {len(all_srcs)-3}곳" if len(all_srcs) > 3 else "")
+            merged.append(rep)
+    return merged
+
+def render_board_png_export(filtered_items: list, glogos: dict, selected_date: str = ""):
+    """⑥ 카페 PC 가로형 / 모바일 4:5 세로형 / 인스타 1:1 카드뉴스 PNG 생성기"""
+    date_lbl = selected_date.replace("-", ".") if selected_date else datetime.now(KST).strftime("%Y.%m.%d")
+    fmt_mode = st.radio(
+        "📐 이미지 비율 선택",
+        ["🖥️ PC 카페 가로형 (최대 12건)", "📱 모바일 세로형 4:5 (카드당 5건)", "🟦 인스타 정사각형 1:1 (카드당 4건)"],
+        horizontal=True,
+        key="tb_png_fmt",
+    )
+
+    if fmt_mode.startswith("🖥️"):
+        rows_png = []
+        for it in filtered_items[:12]:
+            dup_b = f'<span class="p-dup">+{len(it.get("extra_reports", []))}매체</span>' if it.get("extra_reports") else ""
+            rows_png.append(
+                f'<div class="p-row">'
+                f'<div class="p-player">{_extract_pos_badge(it["pos_text"])}<span>{s_esc(it["player"])}</span>{dup_b}</div>'
+                f'<div class="p-route">{_club_with_logo_b64(it["from_c"], glogos, 20)} <span class="p-arrow">➔</span> {_club_with_logo_b64(it["to_c"], glogos, 20)}</div>'
+                f'<div>{_stage_badge_html(it["stage"])}</div>'
+                f'<div class="p-fee">{s_esc(it["fee_krw"])}</div>'
+                f'<div class="p-head">{s_esc(it["headline"])}</div>'
+                f'</div>'
+            )
+        h_est = min(920, 180 + len(rows_png) * 62)
+        components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+        <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+        <style>
+          body{{margin:0;padding:6px;background:transparent;font-family:-apple-system,BlinkMacSystemFont,"Malgun Gothic",sans-serif;color:#f8fafc;}}
+          .board{{background:linear-gradient(160deg,#0b1120 0%,#111c33 100%);border:1px solid #1e293b;border-radius:16px;padding:20px;max-width:940px;}}
+          .b-hdr{{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid #1e293b;}}
+          .b-ttl{{font-size:18px;font-weight:900;color:#fff;}}
+          .b-sub{{font-size:12px;color:#38bdf8;font-weight:700;}}
+          .p-row{{display:grid;grid-template-columns:1.5fr 2.15fr 0.85fr 1.35fr 2.35fr;align-items:center;gap:10px;padding:10px 12px;background:rgba(15,23,42,0.85);border:1px solid #1e293b;border-radius:10px;margin-bottom:7px;}}
+          .p-player{{display:flex;align-items:center;gap:6px;font-weight:800;font-size:13.5px;color:#fff;flex-wrap:wrap;}}
+          .p-dup{{font-size:9.5px;padding:1px 5px;border-radius:999px;background:rgba(56,189,248,0.2);color:#38bdf8;}}
+          .tb-pos{{font-size:10px;font-weight:800;padding:2px 6px;border-radius:4px;min-width:26px;text-align:center;}}
+          .pos-fw{{background:#7f1d1d;color:#fecaca;}}.pos-mf{{background:#14532d;color:#bbf7d0;}}.pos-df{{background:#1e3a8a;color:#bfdbfe;}}.pos-gk{{background:#78350f;color:#fde68a;}}.pos-etc{{background:#334155;color:#e2e8f0;}}
+          .p-route{{display:flex;align-items:center;gap:5px;font-size:12.5px;color:#e2e8f0;flex-wrap:wrap;}}
+          .tb-logo{{object-fit:contain;vertical-align:middle;}}
+          .p-arrow{{color:#10b981;font-weight:900;}}
+          .tb-badge{{display:inline-block;font-size:10.5px;font-weight:800;padding:3px 8px;border-radius:6px;}}
+          .st-official{{background:#065f46;color:#6ee7b7;}}.st-imminent{{background:#7c2d12;color:#fdba74;}}.st-nego{{background:#1e3a8a;color:#93c5fd;}}.st-rumor{{background:#334155;color:#cbd5e1;}}
+          .p-fee{{font-size:11.5px;color:#38bdf8;font-weight:600;line-height:1.3;}}
+          .p-head{{font-size:12px;color:#cbd5e1;line-height:1.35;}}
+          .btn{{margin-top:10px;background:#2563eb;color:#fff;border:none;border-radius:8px;padding:9px 18px;font-size:13px;font-weight:800;cursor:pointer;}}
+        </style></head><body>
+          <div id="cafe-board" class="board">
+            <div class="b-hdr">
+              <div class="b-ttl">⚽ 유럽 축구 이적시장 핵심 현황판</div>
+              <div class="b-sub">{date_lbl} 기준 · {len(rows_png)}건</div>
+            </div>
+            {"".join(rows_png)}
+          </div>
+          <button class="btn" onclick="html2canvas(document.getElementById('cafe-board'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='transfer_board_pc_{date_lbl}.png';a.href=c.toDataURL();a.click();}})">📸 PC 카페용 가로 보드 PNG 저장</button>
+        </body></html>""", height=h_est, scrolling=True)
+    else:
+        is_portrait = fmt_mode.startswith("📱")
+        per_page = 5 if is_portrait else 4
+        total_pages = max(1, (len(filtered_items) + per_page - 1) // per_page)
+        page_idx = 1
+        if total_pages > 1:
+            page_idx = st.selectbox(
+                "📄 카드뉴스 페이지 선택",
+                list(range(1, total_pages + 1)),
+                format_func=lambda p: f"{p} / {total_pages} 페이지 ({(p-1)*per_page+1}~{min(p*per_page, len(filtered_items))}번)",
+                key=f"tb_card_page_{per_page}",
+            )
+        chunk = filtered_items[(page_idx - 1) * per_page : page_idx * per_page]
+        card_w = 540
+        card_min_h = 675 if is_portrait else 540
+        cards_html = []
+        for it in chunk:
+            src_txt = it.get("merged_source_lbl") or it.get("source", "")
+            cards_html.append(
+                f'<div class="m-item">'
+                f'<div class="m-top">'
+                f'<div class="m-pl">{_extract_pos_badge(it["pos_text"])}<span>{s_esc(it["player"])}</span></div>'
+                f'<div>{_stage_badge_html(it["stage"])}</div>'
+                f'</div>'
+                f'<div class="m-mid">'
+                f'<div class="m-route">{_club_with_logo_b64(it["from_c"], glogos, 22)} <span class="p-arrow">➔</span> {_club_with_logo_b64(it["to_c"], glogos, 22)}</div>'
+                f'<div class="m-fee">💰 {s_esc(it["fee_krw"])}</div>'
+                f'</div>'
+                f'<div class="m-hd">{s_esc(it["headline"])} <span class="m-src">({s_esc(src_txt)})</span></div>'
+                f'</div>'
+            )
+        tag_lbl = "4x5" if is_portrait else "1x1"
+        components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+        <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+        <style>
+          body{{margin:0;padding:6px;background:transparent;font-family:-apple-system,BlinkMacSystemFont,"Malgun Gothic",sans-serif;color:#f8fafc;}}
+          .m-card{{width:{card_w}px;min-height:{card_min_h}px;box-sizing:border-box;background:linear-gradient(165deg,#091022 0%,#12203e 55%,#0b1329 100%);border:2px solid #1e3a8a;border-radius:18px;padding:22px;display:flex;flex-direction:column;justify-content:space-between;}}
+          .m-hdr{{display:flex;justify-content:space-between;align-items:flex-end;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid rgba(56,189,248,0.28);}}
+          .m-eye{{font-size:11px;font-weight:800;color:#38bdf8;letter-spacing:1px;margin-bottom:3px;}}
+          .m-ttl{{font-size:20px;font-weight:900;color:#fff;}}
+          .m-pg{{font-size:12px;font-weight:800;color:#94a3b8;background:#1e293b;padding:4px 10px;border-radius:999px;}}
+          .m-list{{display:flex;flex-direction:column;gap:9px;flex:1;}}
+          .m-item{{background:rgba(15,23,42,0.88);border:1px solid #1e293b;border-radius:12px;padding:11px 13px;}}
+          .m-top{{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;}}
+          .m-pl{{display:flex;align-items:center;gap:7px;font-size:15px;font-weight:900;color:#fff;}}
+          .m-mid{{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px;}}
+          .m-route{{display:flex;align-items:center;gap:5px;font-size:13px;font-weight:700;color:#e2e8f0;}}
+          .m-fee{{font-size:11.5px;font-weight:700;color:#38bdf8;}}
+          .m-hd{{font-size:12px;color:#cbd5e1;line-height:1.4;}}
+          .m-src{{color:#64748b;font-size:11px;}}
+          .m-ftr{{margin-top:12px;padding-top:8px;border-top:1px solid #1e293b;display:flex;justify-content:space-between;font-size:11px;color:#64748b;font-weight:700;}}
+          .tb-pos{{font-size:10px;font-weight:800;padding:2px 6px;border-radius:4px;min-width:26px;text-align:center;}}
+          .pos-fw{{background:#7f1d1d;color:#fecaca;}}.pos-mf{{background:#14532d;color:#bbf7d0;}}.pos-df{{background:#1e3a8a;color:#bfdbfe;}}.pos-gk{{background:#78350f;color:#fde68a;}}.pos-etc{{background:#334155;color:#e2e8f0;}}
+          .tb-logo{{object-fit:contain;vertical-align:middle;}}
+          .p-arrow{{color:#10b981;font-weight:900;}}
+          .tb-badge{{display:inline-block;font-size:10.5px;font-weight:800;padding:3px 8px;border-radius:6px;}}
+          .st-official{{background:#065f46;color:#6ee7b7;}}.st-imminent{{background:#7c2d12;color:#fdba74;}}.st-nego{{background:#1e3a8a;color:#93c5fd;}}.st-rumor{{background:#334155;color:#cbd5e1;}}
+          .btn{{margin-top:10px;background:#10b981;color:#0b1120;border:none;border-radius:8px;padding:9px 18px;font-size:13px;font-weight:900;cursor:pointer;}}
+        </style></head><body>
+          <div id="mobile-card" class="m-card">
+            <div>
+              <div class="m-hdr">
+                <div><div class="m-eye">EUROPE TRANSFER DIGEST · {date_lbl}</div><div class="m-ttl">⚽ 오늘의 이적시장 요약</div></div>
+                <div class="m-pg">{page_idx} / {total_pages}</div>
+              </div>
+              <div class="m-list">{"".join(cards_html)}</div>
+            </div>
+            <div class="m-ftr"><span>Tier 1 · 핵심 이적 브리핑</span><span>환산 기준: 1€≈1,500원 / 1£≈1,780원</span></div>
+          </div>
+          <button class="btn" onclick="html2canvas(document.getElementById('mobile-card'),{{backgroundColor:'#091022',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='transfer_card_{tag_lbl}_p{page_idx}_{date_lbl}.png';a.href=c.toDataURL();a.click();}})">📱 모바일 카드뉴스 PNG 저장 ({page_idx}/{total_pages})</button>
+        </body></html>""", height=card_min_h + 95, scrolling=True)
+
+def render_board_blog_table(filtered_items: list, selected_date: str = "", gemini_key: str = "", ai_mode: str = ""):
+    """④ 네이버 블로그·티스토리 저품질 방지용 표 + 매번 새로운 AI 서론·결론·제목 3개 생성"""
     if selected_date and len(selected_date) == 10:
         date_kr = f"{selected_date[:4]}년 {int(selected_date[5:7])}월 {int(selected_date[8:10])}일"
     else:
         date_kr = datetime.now(KST).strftime("%Y년 %m월 %d일")
+
+    copy_key = f"blog_copy_{selected_date or 'all'}_{len(filtered_items)}"
+    bc1, bc2 = st.columns([1.8, 2.2])
+    with bc1:
+        if st.button("✨ AI 서론·결론·추천 제목 3개 새로 쓰기 (저품질 방지)", type="primary", use_container_width=True, key=f"btn_{copy_key}"):
+            if not gemini_key:
+                st.warning("사이드바에 Gemini API 키를 입력해 주세요.")
+            else:
+                with st.spinner("유사문서 방지용 자연어 서론·결론·제목 3개 생성 중..."):
+                    gen, err = generate_board_blog_copy(gemini_key, ai_mode, filtered_items, date_kr)
+                    if gen:
+                        st.session_state["board_blog_copy"] = gen
+                        st.rerun()
+                    else:
+                        st.error(f"생성 실패: {err}")
+    with bc2:
+        st.caption("누를 때마다 현재 선수 목록에 맞춰 매번 다른 말투의 서론·마무리·검색 유입 제목 3개를 갈아 끼워줍니다.")
+
+    ai_copy = st.session_state.get("board_blog_copy") or {}
+    titles_list = s_list(ai_copy.get("titles"))
+    intro_txt = s_str(ai_copy.get("intro"), f"{date_kr} 기준 유럽 축구 이적시장에서 공신력 있는 현지 매체들이 주목하고 있는 주요 이적 동향 {min(len(filtered_items), 15)}건을 한눈에 보기 쉽게 정리해 보았습니다. 각 선수의 진행 단계와 한화 환산 조건을 아래 표로 먼저 확인해 보세요.")
+    outro_txt = s_str(ai_copy.get("outro"), "이적시장은 협상 조건과 구단 사정에 따라 빠르게 변수가 생기는 만큼, 추후 공식 발표나 추가 진전이 나오면 바로 업데이트해 드리겠습니다. 가장 기대되는 이적 소식이 있다면 댓글로 의견 남겨주세요!")
+    tags_txt = s_str(ai_copy.get("hashtags"), "#해외축구 #유럽축구 #이적시장 #이적루머 #축구소식")
+
+    if titles_list:
+        title_box = "<p style='font-size:13px;color:#475569;background:#f8fafc;padding:9px 12px;border-radius:8px;margin:0 0 12px 0;'>" + "<br>".join([f"📌 <b>추천 제목 {i}:</b> {s_esc(t)}" for i, t in enumerate(titles_list[:3], 1)]) + "</p>"
+    else:
+        title_box = ""
+
     trs = []
     for it in filtered_items[:15]:
+        src_lbl = it.get("merged_source_lbl") or it["source"]
         trs.append(
             f"<tr>"
             f"<td style='padding:8px 10px;border:1px solid #cbd5e1;font-weight:700;white-space:nowrap;'>{s_esc(it['player'])}</td>"
             f"<td style='padding:8px 10px;border:1px solid #cbd5e1;'>{s_esc(it['from_c'])} ➔ <b>{s_esc(it['to_c'])}</b></td>"
             f"<td style='padding:8px 10px;border:1px solid #cbd5e1;text-align:center;font-weight:700;'>{s_esc(it['stage'])}</td>"
-            f"<td style='padding:8px 10px;border:1px solid #cbd5e1;'>{s_esc(it['fee'])}</td>"
-            f"<td style='padding:8px 10px;border:1px solid #cbd5e1;'>{s_esc(it['headline'])} <span style='color:#64748b;font-size:12px;'>({s_esc(it['source'])})</span></td>"
+            f"<td style='padding:8px 10px;border:1px solid #cbd5e1;'>{s_esc(it['fee_krw'])}</td>"
+            f"<td style='padding:8px 10px;border:1px solid #cbd5e1;'>{s_esc(it['headline'])} <span style='color:#64748b;font-size:12px;'>({s_esc(src_lbl)})</span></td>"
             f"</tr>"
         )
     detail_blocks = []
     for idx, it in enumerate(filtered_items[:8], 1):
         detail_blocks.append(
-            f"<p style='margin:10px 0 4px 0;font-weight:800;font-size:14px;'>{idx}. {s_esc(it['player'])} ({s_esc(it['from_c'])} ➔ {s_esc(it['to_c'])})</p>"
+            f"<p style='margin:10px 0 4px 0;font-weight:800;font-size:14px;'>{idx}. {s_esc(it['player'])} ({s_esc(it['from_c'])} ➔ {s_esc(it['to_c'])}) · {s_esc(it['fee_krw'])}</p>"
             f"<p style='margin:0 0 8px 0;font-size:13.5px;line-height:1.65;color:#334155;'>{it['plain_summary']}</p>"
         )
     components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
@@ -1392,14 +1638,15 @@ def render_board_blog_table(filtered_items: list, selected_date: str = ""):
       .msg{{margin-left:10px;font-size:12px;color:#10b981;font-weight:700;}}
     </style></head><body>
       <div id="board-blog-wrap" class="wrap">
-        <p style="font-size:14px;line-height:1.7;margin:0 0 12px 0;">{date_kr} 기준 유럽 축구 이적시장에서 공신력 있는 현지 매체들이 주목하고 있는 주요 이적 동향 {len(trs)}건을 한눈에 보기 쉽게 정리해 보았습니다. 각 선수의 진행 단계와 조건을 아래 표로 먼저 확인해 보세요.</p>
+        {title_box}
+        <p style="font-size:14px;line-height:1.7;margin:0 0 12px 0;">{s_esc(intro_txt)}</p>
         <table style="width:100%;border-collapse:collapse;font-size:13px;margin:10px 0 16px 0;border:1px solid #cbd5e1;">
           <thead>
             <tr style="background:#f1f5f9;">
               <th style="padding:9px;border:1px solid #cbd5e1;">선수명</th>
               <th style="padding:9px;border:1px solid #cbd5e1;">이적 경로</th>
               <th style="padding:9px;border:1px solid #cbd5e1;">진행 단계</th>
-              <th style="padding:9px;border:1px solid #cbd5e1;">이적료 / 조건</th>
+              <th style="padding:9px;border:1px solid #cbd5e1;">이적료 / 한화 환산</th>
               <th style="padding:9px;border:1px solid #cbd5e1;">핵심 내용 (출처)</th>
             </tr>
           </thead>
@@ -1407,7 +1654,8 @@ def render_board_blog_table(filtered_items: list, selected_date: str = ""):
         </table>
         <p style="font-size:15px;font-weight:800;margin:14px 0 6px 0;">📌 주요 이슈 상세 체크포인트</p>
         {"".join(detail_blocks)}
-        <p style="font-size:13.5px;background:#f8fafc;padding:11px 13px;border-left:4px solid #10b981;margin:14px 0 0 0;line-height:1.6;">이적시장은 협상 조건과 구단 사정에 따라 빠르게 변수가 생기는 만큼, 추후 공식 발표나 추가 진전이 나오면 바로 업데이트해 드리겠습니다. 가장 기대되는 이적 소식이 있다면 댓글로 의견 남겨주세요!</p>
+        <p style="font-size:13.5px;background:#f8fafc;padding:11px 13px;border-left:4px solid #10b981;margin:14px 0 8px 0;line-height:1.6;">{s_esc(outro_txt)}</p>
+        <p style="font-size:12px;color:#64748b;margin:0;">{s_esc(tags_txt)}</p>
       </div>
       <div><button class="btn" onclick="copyBoardBlog()">📋 블로그에 표 + 요약 그대로 복사 (외부링크 제거됨)</button><span id="bb-msg" class="msg"></span></div>
       <script>
@@ -1423,7 +1671,150 @@ def render_board_blog_table(filtered_items: list, selected_date: str = ""):
           }}
         }}
       </script>
-    </body></html>""", height=520, scrolling=True)
+    </body></html>""", height=560, scrolling=True)
+
+def render_club_inout_board(parsed_items: list, glogos: dict):
+    """⑤ 구단별 IN / OUT / LINK 이적시장 현황판 (카페 PNG + 블로그 표)"""
+    club_cnt = Counter()
+    club_display = {}
+    for it in parsed_items:
+        for c_name in (it["from_c"], it["to_c"]):
+            nc = _norm_club(c_name)
+            if nc and nc not in ("미정", "미상", "fa"):
+                club_cnt[nc] += 1
+                if nc not in club_display:
+                    club_display[nc] = c_name.strip()
+    if not club_cnt:
+        st.info("구단별 현황판을 구성할 이적 데이터가 아직 부족합니다.")
+        return
+
+    ranked_clubs = [club_display[nc] for nc, _ in club_cnt.most_common()]
+    c_sel1, c_sel2 = st.columns([1.4, 2.6])
+    with c_sel1:
+        sel_club = st.selectbox("🏟️ 현황판을 만들 구단 선택", ranked_clubs, key="tb_club_inout_sel")
+    sel_norm = _norm_club(sel_club)
+
+    in_list, out_list, link_list = [], [], []
+    seen_in, seen_out, seen_link = set(), set(), set()
+    for it in parsed_items:
+        pk = re.sub(r"\s+", "", it["player"].lower())
+        if _norm_club(it["to_c"]) == sel_norm:
+            if any(k in it["stage"] for k in ("확정", "오피셜", "임박", "합의", "오퍼", "협상")):
+                if pk not in seen_in: in_list.append(it); seen_in.add(pk)
+            else:
+                if pk not in seen_link: link_list.append(it); seen_link.add(pk)
+        elif _norm_club(it["from_c"]) == sel_norm:
+            if pk not in seen_out: out_list.append(it); seen_out.add(pk)
+
+    with c_sel2:
+        st.markdown(
+            f"<div style='padding-top:28px;font-size:14px;font-weight:700;'>"
+            f"🟢 영입 진행(IN): <span style='color:#10b981;'>{len(in_list)}명</span> &nbsp;|&nbsp; "
+            f"🔴 이탈설(OUT): <span style='color:#f87171;'>{len(out_list)}명</span> &nbsp;|&nbsp; "
+            f"🔵 영입 관심(LINK): <span style='color:#38bdf8;'>{len(link_list)}명</span></div>",
+            unsafe_allow_html=True,
+        )
+
+    today_str = datetime.now(KST).strftime("%Y.%m.%d")
+    club_logo = get_logo_by_name(sel_club, glogos)
+    c_logo_html = f'<img src="data:image/png;base64,{base64.b64encode(club_logo).decode()}" style="width:44px;height:44px;object-fit:contain;" />' if club_logo else '<span style="font-size:32px;">🏟️</span>'
+
+    def _sec_rows_png(lst, mode_tag):
+        if not lst:
+            return '<div class="io-empty">해당 항목 없음</div>'
+        out = []
+        for x in lst[:8]:
+            opp = x["from_c"] if mode_tag in ("IN", "LINK") else x["to_c"]
+            arrow = "◀" if mode_tag in ("IN", "LINK") else "➔"
+            out.append(
+                f'<div class="io-card">'
+                f'<div class="io-top">{_extract_pos_badge(x["pos_text"])}<b>{s_esc(x["player"])}</b> {_stage_badge_html(x["stage"])}</div>'
+                f'<div class="io-sub">{arrow} {s_esc(opp)} · <span style="color:#38bdf8;">{s_esc(x["fee_krw"])}</span></div>'
+                f'</div>'
+            )
+        return "".join(out)
+
+    max_len = max(len(in_list), len(out_list), len(link_list), 1)
+    h_png = min(820, 210 + min(max_len, 8) * 66)
+    components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+    <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+    <style>
+      body{{margin:0;padding:6px;background:transparent;font-family:-apple-system,BlinkMacSystemFont,"Malgun Gothic",sans-serif;color:#f8fafc;}}
+      .io-board{{background:linear-gradient(155deg,#0b1120 0%,#111d36 100%);border:1px solid #1e293b;border-radius:16px;padding:20px;max-width:940px;}}
+      .io-hdr{{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid #1e293b;}}
+      .io-hl{{display:flex;align-items:center;gap:12px;}}
+      .io-ttl{{font-size:20px;font-weight:900;color:#fff;}}
+      .io-sub-h{{font-size:12px;color:#94a3b8;}}
+      .io-grid{{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;}}
+      .io-col{{background:rgba(15,23,42,0.75);border:1px solid #1e293b;border-radius:12px;padding:12px;}}
+      .io-ct{{font-size:13px;font-weight:900;margin-bottom:9px;padding-bottom:6px;border-bottom:1px solid #1e293b;}}
+      .io-card{{background:#0f172a;border:1px solid #263449;border-radius:8px;padding:8px 10px;margin-bottom:7px;}}
+      .io-top{{display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:4px;flex-wrap:wrap;}}
+      .io-sub{{font-size:11.5px;color:#cbd5e1;}}
+      .io-empty{{font-size:12px;color:#64748b;text-align:center;padding:16px 0;}}
+      .tb-pos{{font-size:9.5px;font-weight:800;padding:2px 5px;border-radius:4px;}}
+      .pos-fw{{background:#7f1d1d;color:#fecaca;}}.pos-mf{{background:#14532d;color:#bbf7d0;}}.pos-df{{background:#1e3a8a;color:#bfdbfe;}}.pos-gk{{background:#78350f;color:#fde68a;}}.pos-etc{{background:#334155;color:#e2e8f0;}}
+      .tb-badge{{display:inline-block;font-size:10px;font-weight:800;padding:2px 6px;border-radius:5px;}}
+      .st-official{{background:#065f46;color:#6ee7b7;}}.st-imminent{{background:#7c2d12;color:#fdba74;}}.st-nego{{background:#1e3a8a;color:#93c5fd;}}.st-rumor{{background:#334155;color:#cbd5e1;}}
+      .btn{{margin-top:10px;background:#2563eb;color:#fff;border:none;border-radius:8px;padding:9px 18px;font-size:13px;font-weight:800;cursor:pointer;}}
+    </style></head><body>
+      <div id="club-io-board" class="io-board">
+        <div class="io-hdr">
+          <div class="io-hl">{c_logo_html}<div><div class="io-ttl">{s_esc(sel_club)} 이적시장 IN / OUT / LINK</div><div class="io-sub-h">{today_str} 기준 · AI 분석 기반 현황판</div></div></div>
+          <div style="font-size:12px;color:#38bdf8;font-weight:800;">IN {len(in_list)} · OUT {len(out_list)} · LINK {len(link_list)}</div>
+        </div>
+        <div class="io-grid">
+          <div class="io-col"><div class="io-ct" style="color:#10b981;">🟢 IN (영입 확정 · 협상)</div>{_sec_rows_png(in_list, "IN")}</div>
+          <div class="io-col"><div class="io-ct" style="color:#f87171;">🔴 OUT (방출 · 이탈설)</div>{_sec_rows_png(out_list, "OUT")}</div>
+          <div class="io-col"><div class="io-ct" style="color:#38bdf8;">🔵 LINK (영입 관심 · 링크)</div>{_sec_rows_png(link_list, "LINK")}</div>
+        </div>
+      </div>
+      <button class="btn" onclick="html2canvas(document.getElementById('club-io-board'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='club_inout_{s_esc(sel_club)}_{today_str}.png';a.href=c.toDataURL();a.click();}})">📸 {s_esc(sel_club)} IN/OUT/LINK PNG 저장</button>
+    </body></html>""", height=h_png, scrolling=True)
+
+    # 블로그 복붙용 구단 IN/OUT/LINK 표
+    io_trs = []
+    for cat_lbl, bg, lst in [("🟢 IN (영입)", "#ecfdf5", in_list), ("🔴 OUT (이탈)", "#fef2f2", out_list), ("🔵 LINK (관심)", "#eff6ff", link_list)]:
+        for x in lst:
+            io_trs.append(
+                f"<tr>"
+                f"<td style='padding:7px 9px;border:1px solid #cbd5e1;background:{bg};font-weight:800;white-space:nowrap;'>{cat_lbl}</td>"
+                f"<td style='padding:7px 9px;border:1px solid #cbd5e1;font-weight:700;'>{s_esc(x['player'])}</td>"
+                f"<td style='padding:7px 9px;border:1px solid #cbd5e1;'>{s_esc(x['from_c'])} ➔ <b>{s_esc(x['to_c'])}</b></td>"
+                f"<td style='padding:7px 9px;border:1px solid #cbd5e1;text-align:center;'>{s_esc(x['stage'])}</td>"
+                f"<td style='padding:7px 9px;border:1px solid #cbd5e1;'>{s_esc(x['fee_krw'])}</td>"
+                f"<td style='padding:7px 9px;border:1px solid #cbd5e1;'>{s_esc(x['headline'])}</td>"
+                f"</tr>"
+            )
+    components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+    <style>
+      body{{margin:0;padding:4px;background:transparent;font-family:-apple-system,BlinkMacSystemFont,"Malgun Gothic",sans-serif;}}
+      .wrap{{background:#ffffff;color:#1e293b;border-radius:12px;padding:18px;border:1px solid #cbd5e1;}}
+      .btn{{margin-top:10px;background:#10b981;color:#fff;border:none;border-radius:8px;padding:9px 18px;font-size:13px;font-weight:800;cursor:pointer;}}
+      .msg{{margin-left:10px;font-size:12px;color:#10b981;font-weight:700;}}
+    </style></head><body>
+      <div id="club-blog-io" class="wrap">
+        <p style="font-size:14.5px;font-weight:800;margin:0 0 8px 0;">🏟️ {s_esc(sel_club)} 이적시장 IN / OUT / LINK 총정리 ({today_str} 기준)</p>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;margin:8px 0;border:1px solid #cbd5e1;">
+          <thead><tr style="background:#f1f5f9;"><th style="padding:8px;border:1px solid #cbd5e1;">구분</th><th style="padding:8px;border:1px solid #cbd5e1;">선수명</th><th style="padding:8px;border:1px solid #cbd5e1;">이적 경로</th><th style="padding:8px;border:1px solid #cbd5e1;">단계</th><th style="padding:8px;border:1px solid #cbd5e1;">이적료/조건</th><th style="padding:8px;border:1px solid #cbd5e1;">핵심 요약</th></tr></thead>
+          <tbody>{"".join(io_trs) if io_trs else "<tr><td colspan='6' style='padding:12px;text-align:center;'>데이터 없음</td></tr>"}</tbody>
+        </table>
+      </div>
+      <div><button class="btn" onclick="copyClubIO()">📋 블로그용 구단 IN/OUT/LINK 표 그대로 복사</button><span id="cio-msg" class="msg"></span></div>
+      <script>
+        async function copyClubIO() {{
+          const el = document.getElementById('club-blog-io');
+          try {{
+            await navigator.clipboard.write([new ClipboardItem({{'text/html': new Blob([el.innerHTML],{{type:'text/html'}}),'text/plain': new Blob([el.innerText],{{type:'text/plain'}})}})]);
+            document.getElementById('cio-msg').innerText = '✅ 복사 완료! 블로그 에디터에 Ctrl+V 하세요.';
+          }} catch (e) {{
+            const r = document.createRange(); r.selectNode(el); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+            document.execCommand('copy'); s.removeAllRanges();
+            document.getElementById('cio-msg').innerText = '✅ 복사 완료! 블로그 에디터에 Ctrl+V 하세요.';
+          }}
+        }}
+      </script>
+    </body></html>""", height=340, scrolling=True)
 
 def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, gemini_key: str, ai_mode: str, gsheet_url: str):
     import calendar
@@ -1460,7 +1851,7 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
             s_str(ai_res.get("stage")),
         )
 
-    # 원클릭 주요 루머 5건 일괄 AI 분석 바 (종합 가십·재계약·비이적 기사 사전 제외)
+    # 원클릭 주요 루머 5건 일괄 AI 분석 바
     skipped_links = st.session_state.setdefault("_batch_skipped_links", set())
     analyzed_links = {str(r.get("링크") or "").strip() for r in ai_rows} | set(st.session_state.get("ai_reports", {}).keys()) | skipped_links
     candidates = [
@@ -1524,11 +1915,11 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         st.info("아직 `AI분석` 시트에 저장된 데이터가 없습니다. 위의 **[🚀 주요 루머 5건 일괄 AI 분석]** 버튼을 누르거나 메인 탭에서 개별 기사를 AI 분석하면 여기에 보드가 자동으로 채워집니다.")
         return
 
-    hide_invalid = st.checkbox(
-        "🧹 선수 미상 · 영입 구단 미정 · 재계약 항목 자동 숨김 (기존 시트 데이터 정리용)",
-        value=True,
-        key="tb_hide_invalid",
-    )
+    opt1, opt2 = st.columns(2)
+    with opt1:
+        hide_invalid = st.checkbox("🧹 선수 미상 · 영입 구단 미정 · 재계약 숨김", value=True, key="tb_hide_invalid")
+    with opt2:
+        dedup_players = st.checkbox("🔗 동일 선수 중복 자동 묶기 (최고 티어·최신 1줄 대표)", value=True, key="tb_dedup_players")
 
     visible_rows = [
         rep for rep in ai_rows
@@ -1550,7 +1941,6 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
     st.session_state.setdefault("tb_selected_date", "")
     sel_date = st.session_state["tb_selected_date"]
 
-    # 📅 색상 구분 인터랙티브 달력
     cal_title = f"📅 날짜별 이적 달력 — 현재 선택: {sel_date} ({date_counts.get(sel_date, 0)}건)" if sel_date else f"📅 날짜별 이적 달력 — 전체 날짜 보기 ({len(visible_rows)}건 · 초록색 날짜 클릭)"
     with st.expander(cal_title, expanded=False):
         cy, cm = st.session_state["tb_cal_year"], st.session_state["tb_cal_month"]
@@ -1606,34 +1996,24 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         league_opt = st.selectbox("리그 필터", ["전체", "EPL", "라리가", "세리에A", "분데스리가", "리그1", "기타"], key="tb_league")
     with c3:
         q = st.text_input("선수 / 구단 검색", placeholder="예: 알라바, 바디, 레알...", key="tb_query").strip().lower()
-    with c4:
-        st.metric("선택 건수", f"{date_counts.get(sel_date, 0)}건" if sel_date else f"{len(visible_rows)}건")
 
-    rows_html = []
-    filtered_items = []
+    # 전체 가시 항목 파싱 (구단 IN/OUT 현황판 & 보드 공용)
+    all_parsed = []
+    filtered_raw = []
     for rep in visible_rows:
         player = rep.get("선수명") or "선수 미상"
         from_c = rep.get("원소속") or "미정"
         to_c = rep.get("영입구단") or "미정"
         stage = rep.get("진행단계") or "관심"
         fee = rep.get("이적료") or "—"
-        saved_at = (rep.get("저장시각") or "")[:10]
+        fee_krw = format_fee_with_krw(fee)
+        saved_full = rep.get("저장시각") or ""
+        saved_at = saved_full[:10]
         headline = rep.get("헤드라인") or ""
         source = rep.get("출처") or ""
         link = rep.get("링크") or ""
+        tier_num = _tier_num_from_str(rep.get("티어", ""))
         league = _detect_league(from_c, to_c)
-
-        if sel_date and saved_at != sel_date:
-            continue
-        if stage_opt != "전체":
-            if stage_opt == "오피셜" and not any(k in stage for k in ["확정", "오피셜"]): continue
-            elif stage_opt == "이적 임박" and not any(k in stage for k in ["임박", "합의"]): continue
-            elif stage_opt == "협상 중" and not any(k in stage for k in ["오퍼", "협상"]): continue
-            elif stage_opt == "관심 / 링크" and any(k in stage for k in ["확정", "오피셜", "임박", "합의", "오퍼", "협상"]): continue
-        if league_opt != "전체" and league != league_opt:
-            continue
-        if q and q not in f"{player} {from_c} {to_c} {headline} {source}".lower():
-            continue
 
         pos_text, detail_lines, plain_pts = "", [], []
         raw_json = rep.get("분석JSON") or ""
@@ -1653,26 +2033,61 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         plain_summary = " ".join(plain_pts) if plain_pts else s_esc(headline)
         short_date = f"{int(saved_at[5:7])}월 {int(saved_at[8:10])}일" if len(saved_at) >= 10 and saved_at[5:7].isdigit() and saved_at[8:10].isdigit() else saved_at
 
-        filtered_items.append({
+        obj = {
             "player": player, "pos_text": pos_text, "from_c": from_c, "to_c": to_c,
-            "stage": stage, "fee": fee, "short_date": short_date, "headline": headline,
-            "source": source, "link": link, "league": league, "plain_summary": plain_summary
-        })
+            "stage": stage, "fee": fee, "fee_krw": fee_krw, "saved_full": saved_full,
+            "short_date": short_date, "headline": headline, "source": source,
+            "link": link, "tier_num": tier_num, "league": league,
+            "detail_html": detail_html, "plain_summary": plain_summary, "extra_reports": [],
+        }
+        all_parsed.append(obj)
 
-        link_html = f'<a href="{s_esc(link)}" target="_blank">원문 보기 ↗</a>' if link else ""
+        if sel_date and saved_at != sel_date:
+            continue
+        if stage_opt != "전체":
+            if stage_opt == "오피셜" and not any(k in stage for k in ["확정", "오피셜"]): continue
+            elif stage_opt == "이적 임박" and not any(k in stage for k in ["임박", "합의"]): continue
+            elif stage_opt == "협상 중" and not any(k in stage for k in ["오퍼", "협상"]): continue
+            elif stage_opt == "관심 / 링크" and any(k in stage for k in ["확정", "오피셜", "임박", "합의", "오퍼", "협상"]): continue
+        if league_opt != "전체" and league != league_opt:
+            continue
+        if q and q not in f"{player} {from_c} {to_c} {headline} {source}".lower():
+            continue
+        filtered_raw.append(obj)
+
+    filtered_items = _deduplicate_board_items(filtered_raw) if dedup_players else filtered_raw
+    with c4:
+        st.metric("표시 건수", f"{len(filtered_items)}건")
+
+    rows_html = []
+    for it in filtered_items:
+        extras = it.get("extra_reports", [])
+        dup_badge = f'<span class="tb-dup">+{len(extras)}매체</span>' if extras else ""
+        extra_html = ""
+        if extras:
+            ex_lines = "".join([
+                f"<div>• <b>{s_esc(ex['source'])}</b> ({s_esc(ex['stage'])}) — "
+                f"<a href='{s_esc(ex['link'])}' target='_blank'>{s_esc(ex['headline'])} ↗</a></div>"
+                for ex in extras
+            ])
+            extra_html = f'<div class="tb-extra"><b>🔍 동일 선수 추가 보도 ({len(extras)}건):</b>{ex_lines}</div>'
+        link_html = f'<a href="{s_esc(it["link"])}" target="_blank">원문 보기 ↗</a>' if it["link"] else ""
+        src_disp = it.get("merged_source_lbl") or it["source"]
+
         row = (
             f'<details class="tb-row">'
             f'<summary class="tb-summary">'
-            f'<div class="tb-player">{_extract_pos_badge(pos_text)}<span>{s_esc(player)}</span></div>'
-            f'<div class="tb-route">{_club_with_logo_b64(from_c, glogos)} <span class="tb-arrow">➔</span> {_club_with_logo_b64(to_c, glogos)}</div>'
-            f'<div>{_stage_badge_html(stage)}</div>'
-            f'<div class="tb-fee">{s_esc(fee)}</div>'
-            f'<div class="tb-date">{s_esc(short_date)}</div>'
-            f'<div class="tb-head" title="{s_esc(headline)}">{s_esc(headline)}</div>'
+            f'<div class="tb-player">{_extract_pos_badge(it["pos_text"])}<span>{s_esc(it["player"])}</span>{dup_badge}</div>'
+            f'<div class="tb-route">{_club_with_logo_b64(it["from_c"], glogos)} <span class="tb-arrow">➔</span> {_club_with_logo_b64(it["to_c"], glogos)}</div>'
+            f'<div>{_stage_badge_html(it["stage"])}</div>'
+            f'<div class="tb-fee">{s_esc(it["fee_krw"])}</div>'
+            f'<div class="tb-date">{s_esc(it["short_date"])}</div>'
+            f'<div class="tb-head" title="{s_esc(it["headline"])}">{s_esc(it["headline"])}</div>'
             f'</summary>'
             f'<div class="tb-body">'
-            f'<div>{detail_html}</div>'
-            f'<div class="tb-meta"><span>리그: <b>{s_esc(league)}</b></span><span>출처: <b>{s_esc(source)}</b></span>{link_html}</div>'
+            f'<div>{it["detail_html"]}</div>'
+            f'{extra_html}'
+            f'<div class="tb-meta"><span>리그: <b>{s_esc(it["league"])}</b></span><span>출처: <b>{s_esc(src_disp)}</b></span>{link_html}</div>'
             f'</div>'
             f'</details>'
         )
@@ -1682,12 +2097,68 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         st.warning("선택한 조건에 맞는 이적 기록이 없습니다.")
     else:
         st.markdown(f'<div class="tb-wrap">{"".join(rows_html)}</div>', unsafe_allow_html=True)
+
+    # ② 대시보드 내 보드 항목 바로 수정 · 삭제 (구글 시트 즉시 반영)
+    st.write("")
+    with st.expander("⚙️ 보드 항목 바로 수정 · 삭제 (구글 시트 `AI분석` 탭 즉시 반영)"):
+        if not is_valid_webhook(gsheet_url):
+            st.warning("구글 시트 웹 앱 URL이 연결되어 있어야 수정·삭제가 가능합니다.")
+        else:
+            manage_pool = ai_rows[:80]
+            label_to_link = {}
+            labels = []
+            for idx_m, r in enumerate(manage_pool):
+                lnk = str(r.get("링크") or "").strip()
+                if not lnk: continue
+                lbl = f"[{idx_m+1}] {(r.get('저장시각') or '')[:10]} | {r.get('선수명') or '미상'} ({r.get('원소속') or '미정'}➔{r.get('영입구단') or '미정'}) | {r.get('진행단계') or ''} | {r.get('출처') or ''}"
+                labels.append(lbl)
+                label_to_link[lbl] = lnk
+
+            mc1, mc2 = st.columns(2)
+            with mc1:
+                st.markdown("**✏️ 진행 단계 즉시 수정**")
+                edit_target = st.selectbox("수정할 항목 선택", labels, key="tb_edit_sel")
+                new_stg = st.selectbox("변경할 진행 단계", ["확정 / 오피셜", "협상 임박", "오퍼 / 협상", "관심 / 링크"], key="tb_edit_stg")
+                if st.button("💾 진행 단계 시트에 저장", type="primary", use_container_width=True, key="tb_btn_edit_save"):
+                    ok = gsheet_update_ai_stage(gsheet_url, label_to_link[edit_target], new_stg)
+                    if ok:
+                        st.success(f"✅ '{new_stg}' 단계로 수정 완료!")
+                        time.sleep(0.7)
+                        st.rerun()
+                    else:
+                        st.error("수정 실패: 최신 Apps Script(Code.gs) 새 버전 배포 여부를 확인해 주세요.")
+            with mc2:
+                st.markdown("**🗑️ 불필요한 항목 선택 삭제**")
+                del_targets = st.multiselect("삭제할 항목 선택 (숨겨진 미상·재계약 행 포함)", labels, key="tb_del_sel")
+                if st.button(f"🗑️ 선택한 {len(del_targets)}건 시트에서 영구 삭제", disabled=(len(del_targets) == 0), use_container_width=True, key="tb_btn_del_run"):
+                    del_links = [label_to_link[x] for x in del_targets]
+                    cnt_d = gsheet_delete_ai_reports(gsheet_url, del_links)
+                    if cnt_d >= 0:
+                        st.success(f"🗑️ {cnt_d}건 시트에서 삭제 완료!")
+                        time.sleep(0.7)
+                        st.rerun()
+                    else:
+                        st.error("삭제 실패: 최신 Apps Script(Code.gs) 새 버전 배포 여부를 확인해 주세요.")
+
+    if filtered_items or all_parsed:
         st.write("")
-        ex_cafe, ex_blog = st.tabs(["🎨 카페용 보드 이미지 (PNG 저장)", "📝 블로그용 저품질 방지 표 (복붙용)"])
+        ex_cafe, ex_blog, ex_club = st.tabs([
+            "🎨 카페용 보드 / 모바일 카드뉴스 (PNG)",
+            "📝 블로그용 저품질 방지 표 (AI 문구 + 복붙)",
+            "🏟️ 구단별 IN / OUT / LINK 현황판 (PNG + 표)",
+        ])
         with ex_cafe:
-            render_board_png_export(filtered_items, glogos, sel_date)
+            if filtered_items:
+                render_board_png_export(filtered_items, glogos, sel_date)
+            else:
+                st.info("현재 필터 조건에 표시할 항목이 없습니다.")
         with ex_blog:
-            render_board_blog_table(filtered_items, sel_date)
+            if filtered_items:
+                render_board_blog_table(filtered_items, sel_date, gemini_key, ai_mode)
+            else:
+                st.info("현재 필터 조건에 표시할 항목이 없습니다.")
+        with ex_club:
+            render_club_inout_board(all_parsed, glogos)
 
 # ==================== PART 2 끝 (아래 줄에 PART 3 붙여넣기) ====================
 # ==================== PART 3 시작 (맨 앞 공백 없이 붙여넣기) ====================
