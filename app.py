@@ -12,7 +12,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from deep_translator import GoogleTranslator
 
-st.set_page_config(page_title="축구 이적 루머 대시보드 V8.9", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="축구 이적 루머 대시보드 V9.0", page_icon="⚽", layout="wide")
 
 DEFAULT_GDRIVE_FOLDER = "https://drive.google.com/drive/folders/1jhKbgnrWEK3t0rQuP9OYTryYrI56Ujye"
 DEFAULT_GSHEET_WEBHOOK = "https://script.google.com/macros/s/AKfycbygPm4utXrNGpeDv1waZsaOuaNnS-NFznvre-1PO4wgWCvL1jXd9Ze87ZjuMPyW4uPw/exec"
@@ -75,7 +75,7 @@ SPECIAL_CLAUSE_RULES = [
     ("바이아웃", ("release clause", "buyout clause", "buy-out clause", "바이아웃", "방출 조항", "해지 조항")),
 ]
 
-# 주요 에이전시 ↔ 우호 구단 파이프라인 사전 (V8.9 에이전트 커넥션 전용)
+# 주요 에이전시 ↔ 우호 구단 파이프라인 사전 (에이전트 커넥션 전용)
 AGENT_PIPELINE_DB = [
     {
         "name": "Gestifute (조르제 멘데스)",
@@ -165,43 +165,32 @@ AGENT_PIPELINE_DB = [
 
 # 중소·셀링 리그 구단 사전 (🚀 중소리그 ➔ 빅5 입성 자동 판별용)
 SELLING_LEAGUE_MAP = {
-    # 포르투갈
     "스포르팅": "포르투갈", "벤피카": "포르투갈", "포르투": "포르투갈", "브라가": "포르투갈",
     "기마랑이스": "포르투갈", "비토리아": "포르투갈", "파말리캉": "포르투갈", "질비센트": "포르투갈",
-    # 네덜란드
     "아약스": "네덜란드", "PSV": "네덜란드", "에인트호번": "네덜란드", "페예노르트": "네덜란드",
     "AZ알크마르": "네덜란드", "알크마르": "네덜란드", "트벤테": "네덜란드", "위트레흐트": "네덜란드", "헤이렌베인": "네덜란드",
-    # 벨기에
     "클럽브뤼허": "벨기에", "브뤼허": "벨기에", "안데를레흐트": "벨기에", "헹크": "벨기에",
     "생질루아즈": "벨기에", "위니옹": "벨기에", "헨트": "벨기에", "앤트워프": "벨기에", "스탕다르": "벨기에",
-    # 스코틀랜드
     "셀틱": "스코틀랜드", "레인저스": "스코틀랜드", "애버딘": "스코틀랜드", "하츠": "스코틀랜드", "히버니언": "스코틀랜드",
-    # 튀르키예
     "페네르바체": "튀르키예", "갈라타사라이": "튀르키예", "베식타스": "튀르키예", "트라브존스포르": "튀르키예", "바샥셰히르": "튀르키예",
-    # 잉글랜드 2부 챔피언십
     "미들즈브러": "챔피언십", "코번트리": "챔피언십", "셰필드": "챔피언십", "노리치": "챔피언십",
     "왓포드": "챔피언십", "웨스트브롬": "챔피언십", "사우샘프턴": "챔피언십", "입스위치": "챔피언십",
     "블랙번": "챔피언십", "스토크": "챔피언십", "헐시티": "챔피언십", "브리스톨": "챔피언십",
     "QPR": "챔피언십", "퀸즈파크": "챔피언십", "더비": "챔피언십", "밀월": "챔피언십", "포츠머스": "챔피언십",
-    # 오스트리아·스위스
     "잘츠부르크": "오스트리아", "슈투름그라츠": "오스트리아", "라피드빈": "오스트리아",
     "영보이즈": "스위스", "바젤": "스위스", "취리히": "스위스", "루가노": "스위스", "세르베트": "스위스",
-    # 북유럽
     "코펜하겐": "덴마크", "미트윌란": "덴마크", "노르셸란": "덴마크", "브뢴비": "덴마크",
     "보되/글림트": "노르웨이", "보되글림트": "노르웨이", "몰데": "노르웨이", "로센보르그": "노르웨이",
     "말뫼": "스웨덴", "유르고르덴": "스웨덴", "AIK": "스웨덴",
-    # 그리스·동유럽
     "올림피아코스": "그리스", "PAOK": "그리스", "파나티나이코스": "그리스", "AEK아테네": "그리스",
     "디나모자그레브": "크로아티아", "자그레브": "크로아티아", "하이두크": "크로아티아",
     "샤흐타르": "우크라이나", "디나모키이우": "우크라이나",
     "슬라비아프라하": "체코", "스파르타프라하": "체코", "즈베즈다": "세르비아", "페렌츠바로시": "헝가리",
-    # 남미
     "플라멩구": "브라질", "팔메이라스": "브라질", "상파울루": "브라질", "보타포구": "브라질",
     "코린치안스": "브라질", "산투스": "브라질", "플루미넨시": "브라질", "그레미우": "브라질",
     "인테르나시오날": "브라질", "바스쿠다가마": "브라질", "아틀레치쿠미네이루": "브라질", "크루제이루": "브라질",
     "리버플레이트": "아르헨티나", "보카주니어스": "아르헨티나", "라싱": "아르헨티나", "벨레스": "아르헨티나", "인데펜디엔테": "아르헨티나",
     "페냐롤": "우루과이", "나시오날": "우루과이",
-    # 아시아·MLS·사우디
     "FC서울": "K리그", "울산": "K리그", "전북": "K리그", "포항": "K리그", "강원": "K리그", "대전": "K리그", "광주": "K리그",
     "가와사키": "J리그", "요코하마": "J리그", "우라와": "J리그", "가시마": "J리그", "비셀고베": "J리그",
     "인터마이애미": "MLS", "LAFC": "MLS", "애틀랜타": "MLS", "콜럼버스": "MLS", "시카고": "MLS",
@@ -357,7 +346,6 @@ def detect_minor_to_big5(from_club: str, to_club: str):
     if not to_big5:
         return False, "", ""
 
-    # 원소속팀이 이미 빅5 리그라면 제외
     for club in CLUB_LEAGUE_MAP:
         if re.sub(r"\s+", "", club).lower() in fc:
             return False, "", ""
@@ -1535,6 +1523,1252 @@ def fetch_one(src: str, meta: dict, strict: bool):
 
 # ==================== PART 1 끝 (아래 줄에 PART 2 붙여넣기) ====================
 # ==================== PART 2 시작 (맨 앞 공백 없이 붙여넣기) ====================
+def _logo_b64_uri(club_name: str, glogos: dict) -> str:
+    """구글 드라이브(또는 백업) 구단 로고를 PNG Data URI로 변환 (CORS 차단 방지)"""
+    if not club_name or club_name in ("없음", "미정", "미상", "FA"):
+        return ""
+    b = get_logo_by_name(club_name, glogos or {})
+    if not b:
+        return ""
+    return "data:image/png;base64," + base64.b64encode(b).decode()
+
+def _get_thumb_club_options(extra_clubs=None) -> list:
+    base = []
+    for _, (kr, _, _) in CLUB_DB.items():
+        if kr not in base:
+            base.append(kr)
+    for c in (extra_clubs or []):
+        cs = s_str(c).strip()
+        if cs and cs not in ("미정", "미상", "없음") and cs not in base:
+            base.insert(0, cs)
+    return ["없음"] + base
+
+_THUMB_STUDIO_HTML = r"""<!DOCTYPE html><html><head><meta charset="utf-8">
+<script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 6px; background: transparent; font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Malgun Gothic", sans-serif; color: #f8fafc; }
+  .st-shell { display: grid; grid-template-columns: 340px 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 960px) { .st-shell { grid-template-columns: 1fr; } }
+  .ctrl { background: #0f172a; border: 1px solid #1e293b; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .ctrl-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .lbl { font-size: 11px; font-weight: 800; color: #94a3b8; margin-bottom: 3px; display: block; }
+  .inp, .sel, .txta { width: 100%; background: #020617; color: #f8fafc; border: 1px solid #334155; border-radius: 8px; padding: 7px 9px; font-size: 12.5px; font-family: inherit; outline: none; }
+  .inp:focus, .sel:focus, .txta:focus { border-color: #38bdf8; }
+  .txta { resize: vertical; min-height: 54px; line-height: 1.4; }
+  .btn-shuf { border: none; border-radius: 9px; padding: 9px 10px; font-size: 12px; font-weight: 900; cursor: pointer; color: #fff; transition: transform 0.12s, filter 0.12s; }
+  .btn-shuf:hover { filter: brightness(1.12); transform: translateY(-1px); }
+  .sh-single { background: linear-gradient(135deg, #2563eb, #7c3aed); }
+  .sh-daily { background: linear-gradient(135deg, #059669, #0284c7); }
+  .btn-save { background: linear-gradient(135deg, #10b981, #059669); color: #022c22; border: none; border-radius: 10px; padding: 11px 16px; font-size: 13.5px; font-weight: 900; cursor: pointer; width: 100%; }
+  .btn-save:hover { filter: brightness(1.08); }
+  .btn-mini { background: #1e293b; color: #cbd5e1; border: 1px solid #334155; border-radius: 7px; padding: 5px 9px; font-size: 11px; font-weight: 700; cursor: pointer; }
+  .btn-mini.active { background: #2563eb; color: #fff; border-color: #3b82f6; }
+  .stage-box { background: #020617; border: 1px solid #1e293b; border-radius: 16px; padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .meta-bar { width: 100%; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 11.5px; color: #94a3b8; }
+  .pill-tag { background: #1e293b; color: #38bdf8; padding: 3px 9px; border-radius: 999px; font-weight: 800; font-size: 11px; }
+  .canvas-frame { position: relative; overflow: hidden; border-radius: 14px; box-shadow: 0 20px 50px rgba(0,0,0,0.65); user-select: none; }
+  .bg-cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: 1; }
+  .bg-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 2; }
+  .bg-scrim { position: absolute; inset: 0; z-index: 3; }
+  .fg-layer { position: relative; z-index: 5; width: 100%; height: 100%; display: flex; flex-direction: column; }
+  .hl-word { padding: 0 6px; border-radius: 6px; display: inline-block; }
+  .logo-glow { object-fit: contain; filter: drop-shadow(0 6px 16px rgba(0,0,0,0.55)); }
+  .range-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: #cbd5e1; }
+  .range-row input { flex: 1; accent-color: #38bdf8; }
+  .status-msg { font-size: 12px; color: #34d399; font-weight: 800; min-height: 18px; }
+</style></head><body>
+<div class="st-shell">
+  <div class="ctrl">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <span style="font-size:13.5px;font-weight:900;color:#fff;">🎨 V9.0 ULTRA 썸네일 스튜디오</span>
+      <div style="display:flex;gap:4px;">
+        <button id="r-11" class="btn-mini active" onclick="setRatio('1:1')">블로그 1:1</button>
+        <button id="r-169" class="btn-mini" onclick="setRatio('16:9')">카페 16:9</button>
+      </div>
+    </div>
+
+    <div class="ctrl-row">
+      <button class="btn-shuf sh-single" onclick="shuffleMode('single')">🎲 단일 루머·속보 셔플</button>
+      <button class="btn-shuf sh-daily" onclick="shuffleMode('daily')">📅 당일 총정리 전용 셔플</button>
+    </div>
+
+    <div>
+      <label class="lbl">🌈 컬러 테마 (30종)</label>
+      <select id="sel-theme" class="sel" onchange="renderAll()"></select>
+    </div>
+    <div>
+      <label class="lbl">🔥 시네마틱 Canvas 배경 (20종)</label>
+      <select id="sel-bg" class="sel" onchange="renderAll()"></select>
+    </div>
+    <div>
+      <label class="lbl">📐 레이아웃 구도 (단일 12종 · 당일 총정리 8종)</label>
+      <select id="sel-layout" class="sel" onchange="renderAll()"></select>
+    </div>
+
+    <div class="ctrl-row">
+      <div>
+        <label class="lbl">🏷️ 상단 배지</label>
+        <input id="inp-badge" class="inp" oninput="renderAll()" />
+      </div>
+      <div>
+        <label class="lbl">📅 날짜 / 서브 태그</label>
+        <input id="inp-date" class="inp" oninput="renderAll()" />
+      </div>
+    </div>
+
+    <div>
+      <label class="lbl">✏️ 메인 제목 (단어를 **별표**로 감싸면 형광 강조)</label>
+      <textarea id="inp-title" class="txta" oninput="renderAll()"></textarea>
+    </div>
+
+    <div class="ctrl-row">
+      <div>
+        <label class="lbl">💬 하단 요약 / 이적료</label>
+        <input id="inp-sub" class="inp" oninput="renderAll()" />
+      </div>
+      <div>
+        <label class="lbl">🔖 워터마크 / 채널명</label>
+        <input id="inp-wm" class="inp" oninput="renderAll()" />
+      </div>
+    </div>
+
+    <div class="range-row">
+      <span>배경 강도</span>
+      <input id="rng-int" type="range" min="35" max="100" value="88" oninput="renderAll()" />
+      <span id="val-int">88%</span>
+    </div>
+    <div class="range-row">
+      <span>필름 그레인</span>
+      <input id="rng-grn" type="range" min="0" max="45" value="18" oninput="renderAll()" />
+      <span id="val-grn">18%</span>
+    </div>
+
+    <div style="display:flex;gap:6px;align-items:center;">
+      <label class="btn-mini" style="cursor:pointer;flex:1;text-align:center;">
+        📷 배경 사진 업로드(선택)
+        <input id="inp-photo" type="file" accept="image/*" style="display:none;" onchange="loadBgPhoto(event)" />
+      </label>
+      <button class="btn-mini" onclick="clearBgPhoto()">사진 제거</button>
+      <button class="btn-mini" onclick="rerollSeed()">✨ 조명·시드 변형</button>
+    </div>
+
+    <button class="btn-save" onclick="downloadPng()">📸 2배 고화질 PNG 저장 (저품질 회피 완료)</button>
+    <div id="st-msg" class="status-msg"></div>
+  </div>
+
+  <div class="stage-box">
+    <div class="meta-bar">
+      <div><span id="meta-info" class="pill-tag"></span></div>
+      <span id="meta-dim">800 × 800 px (2x 출력 1600×1600)</span>
+    </div>
+    <div id="thumb-stage" class="canvas-frame">
+      <canvas id="bg-cv" class="bg-cv"></canvas>
+      <img id="bg-photo" class="bg-photo" style="display:none;" />
+      <div id="bg-scrim" class="bg-scrim"></div>
+      <div id="fg-layer" class="fg-layer"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const INIT = __DATA_JSON__;
+
+const THEMES = [
+  { id:'t01', name:'01. 브레이킹 레드 (속보)', bg1:'#1a0308', bg2:'#450a0a', a1:'#ef4444', a2:'#fbbf24', tx:'#ffffff', sub:'#fecaca', light:false },
+  { id:'t02', name:'02. 오피셜 골드 (확정)', bg1:'#09090b', bg2:'#271c05', a1:'#f59e0b', a2:'#fde68a', tx:'#ffffff', sub:'#fde68a', light:false },
+  { id:'t03', name:'03. UCL 미드나잇 블루', bg1:'#03071e', bg2:'#0c2461', a1:'#38bdf8', a2:'#818cf8', tx:'#ffffff', sub:'#bae6fd', light:false },
+  { id:'t04', name:'04. 스타디움 에메랄드', bg1:'#021a12', bg2:'#064e3b', a1:'#10b981', a2:'#a7f3d0', tx:'#ffffff', sub:'#d1fae5', light:false },
+  { id:'t05', name:'05. 매거진 클린 화이트', bg1:'#f8fafc', bg2:'#e2e8f0', a1:'#0f172a', a2:'#2563eb', tx:'#0f172a', sub:'#475569', light:true },
+  { id:'t06', name:'06. EPL 로열 퍼플', bg1:'#140529', bg2:'#3b0764', a1:'#d946ef', a2:'#38bdf8', tx:'#ffffff', sub:'#f0abfc', light:false },
+  { id:'t07', name:'07. 아스널 캐논 크림슨', bg1:'#1f0407', bg2:'#6b0f1a', a1:'#ff3b30', a2:'#facc15', tx:'#ffffff', sub:'#fecdd3', light:false },
+  { id:'t08', name:'08. 맨시티 스카이 블루', bg1:'#041526', bg2:'#0c4a6e', a1:'#6cabdd', a2:'#ffffff', tx:'#ffffff', sub:'#e0f2fe', light:false },
+  { id:'t09', name:'09. 레알마드리드 화이트골드', bg1:'#fcfbf7', bg2:'#ebe6d9', a1:'#b48a2c', a2:'#1e3a8a', tx:'#111827', sub:'#4b5563', light:true },
+  { id:'t10', name:'10. 바르셀로나 블라우그라나', bg1:'#0b1033', bg2:'#520923', a1:'#edbb00', a2:'#db0030', tx:'#ffffff', sub:'#fde68a', light:false },
+  { id:'t11', name:'11. 도르트문트 옐로우블랙', bg1:'#09090b', bg2:'#1c1917', a1:'#facc15', a2:'#ffffff', tx:'#ffffff', sub:'#fef08a', light:false },
+  { id:'t12', name:'12. 리버풀 안필드 레드', bg1:'#1c0306', bg2:'#7f1d1d', a1:'#f87171', a2:'#34d399', tx:'#ffffff', sub:'#fee2e2', light:false },
+  { id:'t13', name:'13. 토트넘 릴리화이트 네이비', bg1:'#f8fafc', bg2:'#dbeafe', a1:'#132257', a2:'#0ea5e9', tx:'#0f172a', sub:'#334155', light:true },
+  { id:'t14', name:'14. 첼시 로열 블루', bg1:'#020b26', bg2:'#0a2c7a', a1:'#3b82f6', a2:'#fbbf24', tx:'#ffffff', sub:'#bfdbfe', light:false },
+  { id:'t15', name:'15. 세리에A 아주리 네온', bg1:'#031026', bg2:'#0e3c78', a1:'#00d2ff', a2:'#34d399', tx:'#ffffff', sub:'#cffafe', light:false },
+  { id:'t16', name:'16. 분데스리가 퓨어 레드', bg1:'#140507', bg2:'#4c0519', a1:'#e11d48', a2:'#f8fafc', tx:'#ffffff', sub:'#ffe4e6', light:false },
+  { id:'t17', name:'17. 네온 사이버 시안', bg1:'#020617', bg2:'#083344', a1:'#06b6d4', a2:'#f43f5e', tx:'#ffffff', sub:'#a5f3fc', light:false },
+  { id:'t18', name:'18. 옵시디언 모노크롬', bg1:'#09090b', bg2:'#27272a', a1:'#ffffff', a2:'#a1a1aa', tx:'#ffffff', sub:'#d4d4d8', light:false },
+  { id:'t19', name:'19. 선셋 오렌지 버닝', bg1:'#1f0a02', bg2:'#7c2d12', a1:'#fb923c', a2:'#fde047', tx:'#ffffff', sub:'#ffedd5', light:false },
+  { id:'t20', name:'20. 라리가 코랄 펄스', bg1:'#1a0612', bg2:'#5b0d2c', a1:'#ff4b44', a2:'#fb923c', tx:'#ffffff', sub:'#fecdd3', light:false },
+  { id:'t21', name:'21. 리그1 일렉트릭 라임', bg1:'#051412', bg2:'#0e382e', a1:'#a3e635', a2:'#38bdf8', tx:'#ffffff', sub:'#ecfccb', light:false },
+  { id:'t22', name:'22. 인테르 네라주리', bg1:'#020617', bg2:'#0f2366', a1:'#2563eb', a2:'#f59e0b', tx:'#ffffff', sub:'#bfdbfe', light:false },
+  { id:'t23', name:'23. AC밀란 로소네리', bg1:'#0c0406', bg2:'#570914', a1:'#dc2626', a2:'#f8fafc', tx:'#ffffff', sub:'#fecaca', light:false },
+  { id:'t24', name:'24. PSG 파리지앵 시크', bg1:'#060c21', bg2:'#1e1b4b', a1:'#ef4444', a2:'#38bdf8', tx:'#ffffff', sub:'#e0e7ff', light:false },
+  { id:'t25', name:'25. 크림 에디토리얼 매거진', bg1:'#faf6ef', bg2:'#ebe1d1', a1:'#dc2626', a2:'#1e293b', tx:'#1c1917', sub:'#57534e', light:true },
+  { id:'t26', name:'26. 민트 프레시 데일리', bg1:'#ecfdf5', bg2:'#d1fae5', a1:'#059669', a2:'#0f172a', tx:'#064e3b', sub:'#047857', light:true },
+  { id:'t27', name:'27. 딥 포레스트 골드', bg1:'#03140e', bg2:'#0f3d2e', a1:'#eab308', a2:'#34d399', tx:'#ffffff', sub:'#fef08a', light:false },
+  { id:'t28', name:'28. 아틀레틱 그라파이트', bg1:'#111827', bg2:'#1f2937', a1:'#38bdf8', a2:'#f472b6', tx:'#ffffff', sub:'#cbd5e1', light:false },
+  { id:'t29', name:'29. 빅매치 마젠타 임팩트', bg1:'#17041c', bg2:'#4a044e', a1:'#f43f5e', a2:'#fbbf24', tx:'#ffffff', sub:'#fbcfe8', light:false },
+  { id:'t30', name:'30. 스틸 아이스 화이트', bg1:'#f1f5f9', bg2:'#cbd5e1', a1:'#e11d48', a2:'#0f172a', tx:'#0f172a', sub:'#334155', light:true },
+];
+
+const BGS = [
+  { id:'c01', name:'01. 야간 스타디움 볼류메트릭 투광기' },
+  { id:'c02', name:'02. 리디드 글래스(Fluted Glass) 굴절' },
+  { id:'c03', name:'03. 울트라스 홍염 스모크 & 불티' },
+  { id:'c04', name:'04. 아나모픽 시네마 렌즈 플레어' },
+  { id:'c05', name:'05. UCL 크리스탈 프리즘 파편' },
+  { id:'c06', name:'06. 3D 스타디움 선수 입장 터널' },
+  { id:'c07', name:'07. 나이트 매치 폭우 & 네온 보케' },
+  { id:'c08', name:'08. 리퀴드 메탈릭 실크 웨이브' },
+  { id:'c09', name:'09. 3D 곡면 골망 매크로 조명' },
+  { id:'c10', name:'10. 프로 유니폼 니트 메쉬 매크로' },
+  { id:'c11', name:'11. Opta 전술 히트맵 등고선' },
+  { id:'c12', name:'12. 고속 에어로 스피드 라이트' },
+  { id:'c13', name:'13. 매거진 하프톤 & 포스터 텍스처' },
+  { id:'c14', name:'14. 옵시디언 로우폴리 크리스탈' },
+  { id:'c15', name:'15. 챔스 딥 스페이스 성운 & 보케' },
+  { id:'c16', name:'16. 브로드캐스트 HUD 스캔 글리치' },
+  { id:'c17', name:'17. 탑뷰 야간 피치 잔디 & 서클' },
+  { id:'c18', name:'18. 스포츠 임팩트 방사형 광선' },
+  { id:'c19', name:'19. 미드나잇 듀오톤 오로라 안개' },
+  { id:'c20', name:'20. 럭셔리 브러시드 메탈 & 골드 파티클' },
+];
+
+const LAYOUTS = [
+  { id:'s01', mode:'single', name:'[단일 01] 시네마틱 센터 매치업' },
+  { id:'s02', mode:'single', name:'[단일 02] 433 매거진 표지' },
+  { id:'s03', mode:'single', name:'[단일 03] 방송국 브레이킹 속보 바' },
+  { id:'s04', mode:'single', name:'[단일 04] 빅딜 이적 경로 VS 카드' },
+  { id:'s05', mode:'single', name:'[단일 05] 오피셜 럭셔리 이중 프레임' },
+  { id:'s06', mode:'single', name:'[단일 06] 스카우팅 HUD 스탯 사이드' },
+  { id:'s07', mode:'single', name:'[단일 07] 좌측 굵은 네온 액센트 바' },
+  { id:'s08', mode:'single', name:'[단일 08] 글래스모피즘 플로팅 카드' },
+  { id:'s09', mode:'single', name:'[단일 09] 스카우팅 타깃 레이더 HUD' },
+  { id:'s10', mode:'single', name:'[단일 10] 매치데이 티켓 스텁' },
+  { id:'s11', mode:'single', name:'[단일 11] 스카이 스포츠 상단 배너' },
+  { id:'s12', mode:'single', name:'[단일 12] 미니멀 누아르 대형 워터마크' },
+  { id:'d01', mode:'daily',  name:'[당일총정리 01] 데일리 핵심 리스트 카드' },
+  { id:'d02', mode:'daily',  name:'[당일총정리 02] 대형 캘린더 데이트 포스터' },
+  { id:'d03', mode:'daily',  name:'[당일총정리 03] 이적시장 조간 매거진' },
+  { id:'d04', mode:'daily',  name:'[당일총정리 04] 투데이 브리핑 방송 보드' },
+  { id:'d05', mode:'daily',  name:'[당일총정리 05] 오늘의 빅딜 TOP 3 랭킹' },
+  { id:'d06', mode:'daily',  name:'[당일총정리 06] 글래스 데일리 다이제스트' },
+  { id:'d07', mode:'daily',  name:'[당일총정리 07] 트랜스퍼 레이더 분할판' },
+  { id:'d08', mode:'daily',  name:'[당일총정리 08] 시네마틱 데일리 커버 티커' },
+];
+
+let ratio = INIT.ratio || '1:1';
+let seed = Math.floor(Math.random() * 99999) + 1;
+let uploadedPhotoUrl = '';
+
+function rng() {
+  seed = (seed * 1664525 + 1013904223) % 4294967296;
+  return seed / 4294967296;
+}
+function hexRgb(hex) {
+  const h = (hex || '#38bdf8').replace('#','');
+  const n = parseInt(h.length===3 ? h.split('').map(c=>c+c).join('') : h, 16);
+  return [(n>>16)&255, (n>>8)&255, n&255];
+}
+function rgba(hex, a) {
+  const [r,g,b] = hexRgb(hex);
+  return `rgba(${r},${g},${b},${a})`;
+}
+function esc(s) {
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function fmtTitle(raw, t) {
+  const safe = esc(raw).replace(/\n/g, '<br>');
+  const hlBg = t.light ? rgba(t.a1, 0.14) : rgba(t.a1, 0.28);
+  const hlCol = t.light ? t.a1 : (t.a2 || t.a1);
+  return safe.replace(/\*\*([^*]+)\*\*/g, `<span class="hl-word" style="color:${hlCol};background:${hlBg};border-bottom:3px solid ${t.a1};">$1</span>`);
+}
+
+function populateSelects() {
+  const st = document.getElementById('sel-theme');
+  THEMES.forEach(x => { const o = document.createElement('option'); o.value = x.id; o.textContent = x.name; st.appendChild(o); });
+  const sb = document.getElementById('sel-bg');
+  BGS.forEach(x => { const o = document.createElement('option'); o.value = x.id; o.textContent = x.name; sb.appendChild(o); });
+  const sl = document.getElementById('sel-layout');
+  LAYOUTS.forEach(x => { const o = document.createElement('option'); o.value = x.id; o.textContent = x.name; sl.appendChild(o); });
+
+  st.value = INIT.theme || 't03';
+  sb.value = INIT.bg || 'c01';
+  sl.value = INIT.layout || (INIT.mode === 'daily' ? 'd01' : 's01');
+  document.getElementById('inp-badge').value = INIT.badge || '';
+  document.getElementById('inp-date').value = INIT.date_label || '';
+  document.getElementById('inp-title').value = INIT.title || '';
+  document.getElementById('inp-sub').value = INIT.subtitle || '';
+  document.getElementById('inp-wm').value = INIT.watermark || 'TRANSFER INSIGHT';
+  setRatio(ratio, false);
+}
+
+function setRatio(r, doRender = true) {
+  ratio = r;
+  document.getElementById('r-11').classList.toggle('active', r === '1:1');
+  document.getElementById('r-169').classList.toggle('active', r === '16:9');
+  document.getElementById('meta-dim').textContent = r === '1:1' ? '640 × 640 미리보기 (2x 저장 1280×1280)' : '720 × 405 미리보기 (2x 저장 1440×810)';
+  if (doRender) renderAll();
+}
+
+function shuffleMode(mode) {
+  seed = Math.floor(Math.random() * 999999) + 1;
+  const t = THEMES[Math.floor(Math.random() * THEMES.length)];
+  const b = BGS[Math.floor(Math.random() * BGS.length)];
+  const pool = LAYOUTS.filter(l => l.mode === mode);
+  const l = pool[Math.floor(Math.random() * pool.length)];
+  document.getElementById('sel-theme').value = t.id;
+  document.getElementById('sel-bg').value = b.id;
+  document.getElementById('sel-layout').value = l.id;
+  if (mode === 'daily' && INIT.daily_title) {
+    document.getElementById('inp-badge').value = INIT.daily_badge || 'DAILY TRANSFER DIGEST';
+    document.getElementById('inp-title').value = INIT.daily_title;
+    document.getElementById('inp-sub').value = INIT.daily_subtitle || '';
+  } else if (mode === 'single' && INIT.single_title) {
+    document.getElementById('inp-badge').value = INIT.single_badge || 'BREAKING NEWS';
+    document.getElementById('inp-title').value = INIT.single_title;
+    document.getElementById('inp-sub').value = INIT.single_subtitle || '';
+  }
+  renderAll();
+}
+
+function rerollSeed() {
+  seed = Math.floor(Math.random() * 999999) + 1;
+  renderAll();
+}
+
+function loadBgPhoto(ev) {
+  const f = ev.target.files && ev.target.files[0];
+  if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    uploadedPhotoUrl = rd.result;
+    renderAll();
+  };
+  rd.readAsDataURL(f);
+}
+
+function clearBgPhoto() {
+  uploadedPhotoUrl = '';
+  const inp = document.getElementById('inp-photo');
+  if (inp) inp.value = '';
+  renderAll();
+}
+
+function drawCinematicCanvas(cv, W, H, bgId, t, inten, grn) {
+  const dpr = 2;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const ctx = cv.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const savedSeed = seed;
+  const r1 = rng(), r2 = rng(), r3 = rng();
+
+  // Base angled gradient
+  const ang = (r1 * 0.8 + 0.1) * Math.PI;
+  const gBase = ctx.createLinearGradient(0, 0, Math.cos(ang)*W + W*0.5, Math.sin(ang)*H + H*0.5);
+  gBase.addColorStop(0, t.bg1);
+  gBase.addColorStop(1, t.bg2);
+  ctx.fillStyle = gBase;
+  ctx.fillRect(0, 0, W, H);
+
+  const alphaBoost = inten * (t.light ? 0.65 : 1.0);
+  const compOp = t.light ? 'multiply' : 'screen';
+
+  ctx.save();
+  if (bgId === 'c01') {
+    // Volumetric Stadium Floodlights
+    ctx.globalCompositeOperation = compOp;
+    const origins = [[W*(0.12+r1*0.12), -20], [W*(0.88-r2*0.12), -20], [W*0.5, -30]];
+    origins.forEach(([ox, oy], idx) => {
+      for (let i = 0; i < 4; i++) {
+        const spread = (i - 1.5) * 0.24 + (idx - 1) * 0.2;
+        const tx = ox + Math.sin(spread) * H * 1.4;
+        const bw = W * (0.14 + i * 0.05);
+        const gr = ctx.createLinearGradient(ox, oy, tx, H);
+        gr.addColorStop(0, rgba(idx%2===0 ? t.a1 : t.a2, 0.34 * alphaBoost));
+        gr.addColorStop(0.55, rgba(t.a1, 0.09 * alphaBoost));
+        gr.addColorStop(1, rgba(t.a1, 0));
+        ctx.fillStyle = gr;
+        ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(tx - bw, H); ctx.lineTo(tx + bw, H); ctx.closePath(); ctx.fill();
+      }
+      const orb = ctx.createRadialGradient(ox, 10, 2, ox, 10, W*0.26);
+      orb.addColorStop(0, rgba('#ffffff', 0.55 * alphaBoost));
+      orb.addColorStop(0.3, rgba(t.a1, 0.28 * alphaBoost));
+      orb.addColorStop(1, rgba(t.a1, 0));
+      ctx.fillStyle = orb; ctx.fillRect(0,0,W,H);
+    });
+  } else if (bgId === 'c02') {
+    // Fluted / Reeded Glass Refraction
+    const strips = 26;
+    const sw = W / strips;
+    for (let k = 0; k < 3; k++) {
+      const gx = W*(0.2 + k*0.3 + (r1-0.5)*0.15), gy = H*(0.3 + (k%2)*0.35);
+      const rg = ctx.createRadialGradient(gx, gy, 10, gx, gy, W*0.48);
+      rg.addColorStop(0, rgba(k%2===0?t.a1:t.a2, 0.55*alphaBoost));
+      rg.addColorStop(1, rgba(t.a1, 0));
+      ctx.fillStyle = rg; ctx.fillRect(0,0,W,H);
+    }
+    for (let i = 0; i < strips; i++) {
+      const x = i * sw;
+      const g = ctx.createLinearGradient(x, 0, x + sw, 0);
+      g.addColorStop(0, rgba('#ffffff', 0.14 * alphaBoost));
+      g.addColorStop(0.35, rgba('#000000', 0.18 * alphaBoost));
+      g.addColorStop(0.75, rgba(t.a2, 0.10 * alphaBoost));
+      g.addColorStop(1, rgba('#ffffff', 0.04));
+      ctx.fillStyle = g; ctx.fillRect(x, 0, sw, H);
+    }
+  } else if (bgId === 'c03') {
+    // Ultras Flare Smoke & Embers
+    ctx.globalCompositeOperation = compOp;
+    for (let i = 0; i < 16; i++) {
+      const cx = rng()*W, cy = H*0.45 + rng()*H*0.65, rad = W*(0.18 + rng()*0.25);
+      const sg = ctx.createRadialGradient(cx, cy, 5, cx, cy, rad);
+      sg.addColorStop(0, rgba(i%3===0?t.a2:t.a1, 0.22*alphaBoost));
+      sg.addColorStop(1, rgba(t.a1, 0));
+      ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI*2); ctx.fill();
+    }
+    for (let i = 0; i < 65; i++) {
+      const ex = rng()*W, ey = rng()*H, er = 1 + rng()*3.2;
+      ctx.fillStyle = rgba(i%2===0?t.a2:'#ffffff', (0.35 + rng()*0.6)*alphaBoost);
+      ctx.beginPath(); ctx.arc(ex, ey, er, 0, Math.PI*2); ctx.fill();
+    }
+  } else if (bgId === 'c04') {
+    // Anamorphic Cinema Lens Flare
+    ctx.globalCompositeOperation = compOp;
+    const fx = W*(0.2 + r1*0.6), fy = H*(0.25 + r2*0.45);
+    const bar = ctx.createLinearGradient(0, fy, W, fy);
+    bar.addColorStop(0, rgba(t.a1, 0));
+    bar.addColorStop(0.5, rgba(t.a1, 0.85*alphaBoost));
+    bar.addColorStop(1, rgba(t.a1, 0));
+    ctx.fillStyle = bar; ctx.fillRect(0, fy-3, W, 6);
+    const glow = ctx.createRadialGradient(fx, fy, 2, fx, fy, W*0.42);
+    glow.addColorStop(0, rgba('#ffffff', 0.8*alphaBoost));
+    glow.addColorStop(0.2, rgba(t.a1, 0.45*alphaBoost));
+    glow.addColorStop(0.6, rgba(t.a2, 0.14*alphaBoost));
+    glow.addColorStop(1, rgba(t.a1, 0));
+    ctx.fillStyle = glow; ctx.fillRect(0,0,W,H);
+    for (let i = 0; i < 6; i++) {
+      const lx = fx + (W/2 - fx) * (i * 0.42 - 0.6), ly = fy + (H/2 - fy) * (i * 0.42 - 0.6);
+      const lr = 14 + i * 16;
+      ctx.strokeStyle = rgba(i%2===0?t.a2:t.a1, 0.24*alphaBoost); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(lx, ly, lr, 0, Math.PI*2); ctx.stroke();
+    }
+  } else if (bgId === 'c05') {
+    // UCL Crystal Prism Shards
+    ctx.globalCompositeOperation = compOp;
+    for (let i = 0; i < 24; i++) {
+      const px = rng()*W, py = rng()*H, sz = 40 + rng()*150;
+      const g = ctx.createLinearGradient(px-sz, py-sz, px+sz, py+sz);
+      g.addColorStop(0, rgba(i%2===0?t.a1:t.a2, 0.28*alphaBoost));
+      g.addColorStop(1, rgba(t.bg2, 0.02));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(px, py - sz*0.7);
+      ctx.lineTo(px + sz*0.8, py + sz*0.1);
+      ctx.lineTo(px - sz*0.2, py + sz*0.7);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = rgba('#ffffff', 0.16*alphaBoost); ctx.lineWidth = 1; ctx.stroke();
+    }
+  } else if (bgId === 'c06') {
+    // 3D Player Tunnel Perspective
+    const vx = W*(0.45 + r1*0.1), vy = H*(0.42 + r2*0.1);
+    const cg = ctx.createRadialGradient(vx, vy, 8, vx, vy, W*0.55);
+    cg.addColorStop(0, rgba(t.a1, 0.55*alphaBoost));
+    cg.addColorStop(1, rgba(t.a1, 0));
+    ctx.fillStyle = cg; ctx.fillRect(0,0,W,H);
+    for (let i = 1; i <= 10; i++) {
+      const k = Math.pow(i/10, 1.55);
+      const rw = W * k * 1.15, rh = H * k * 1.15;
+      ctx.strokeStyle = rgba(i%2===0?t.a1:t.a2, (0.12 + k*0.35)*alphaBoost);
+      ctx.lineWidth = 1.5 + k*2.5;
+      ctx.strokeRect(vx - rw/2, vy - rh/2, rw, rh);
+    }
+    ctx.strokeStyle = rgba(t.a2, 0.2*alphaBoost); ctx.lineWidth = 1.5;
+    [[0,0],[W,0],[0,H],[W,H]].forEach(([cx,cy])=>{ ctx.beginPath(); ctx.moveTo(vx,vy); ctx.lineTo(cx,cy); ctx.stroke(); });
+  } else if (bgId === 'c07') {
+    // Night Rain & Neon Bokeh
+    ctx.globalCompositeOperation = compOp;
+    for (let i = 0; i < 22; i++) {
+      const bx = rng()*W, by = rng()*H, br = 12 + rng()*42;
+      const bg = ctx.createRadialGradient(bx, by, 2, bx, by, br);
+      bg.addColorStop(0, rgba(i%2===0?t.a1:t.a2, 0.25*alphaBoost));
+      bg.addColorStop(0.75, rgba(t.a1, 0.08*alphaBoost));
+      bg.addColorStop(1, rgba(t.a1, 0));
+      ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.strokeStyle = rgba('#e2e8f0', 0.26*alphaBoost); ctx.lineWidth = 1.1;
+    for (let i = 0; i < 110; i++) {
+      const rx = rng()*W, ry = rng()*H, rl = 18 + rng()*44;
+      ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - rl*0.28, ry + rl); ctx.stroke();
+    }
+  } else if (bgId === 'c08') {
+    // Liquid Metallic Silk Waves
+    ctx.globalCompositeOperation = compOp;
+    for (let w = 0; w < 9; w++) {
+      const y0 = H*(0.15 + w*0.09);
+      const gr = ctx.createLinearGradient(0, y0-60, W, y0+60);
+      gr.addColorStop(0, rgba(t.a1, 0.04));
+      gr.addColorStop(0.5, rgba(w%2===0?t.a1:t.a2, 0.34*alphaBoost));
+      gr.addColorStop(1, rgba(t.a2, 0.04));
+      ctx.fillStyle = gr;
+      ctx.beginPath();
+      ctx.moveTo(0, y0);
+      ctx.bezierCurveTo(W*0.3, y0 - 90*Math.sin(w+r1*4), W*0.7, y0 + 90*Math.cos(w+r2*4), W, y0 - 20);
+      ctx.lineTo(W, y0 + 48);
+      ctx.bezierCurveTo(W*0.7, y0 + 130*Math.cos(w+r2*4), W*0.3, y0 - 40*Math.sin(w+r1*4), 0, y0 + 48);
+      ctx.closePath(); ctx.fill();
+    }
+  } else if (bgId === 'c09') {
+    // 3D Curved Goal Net Macro
+    const rg = ctx.createRadialGradient(W*0.75, H*0.25, 10, W*0.75, H*0.25, W*0.65);
+    rg.addColorStop(0, rgba(t.a1, 0.42*alphaBoost)); rg.addColorStop(1, rgba(t.a1, 0));
+    ctx.fillStyle = rg; ctx.fillRect(0,0,W,H);
+    ctx.strokeStyle = rgba(t.light ? '#0f172a' : '#ffffff', 0.2*alphaBoost); ctx.lineWidth = 1.4;
+    for (let x = -H; x < W + H; x += 34) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.quadraticCurveTo(x + 90, H*0.5, x + 220, H); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x + 220, 0); ctx.quadraticCurveTo(x + 110, H*0.5, x - 40, H); ctx.stroke();
+    }
+  } else if (bgId === 'c10') {
+    // Pro Jersey Knit Mesh Macro
+    const rg = ctx.createRadialGradient(W*0.3, H*0.3, 10, W*0.5, H*0.5, W*0.75);
+    rg.addColorStop(0, rgba(t.a1, 0.35*alphaBoost)); rg.addColorStop(1, rgba(t.a2, 0.05));
+    ctx.fillStyle = rg; ctx.fillRect(0,0,W,H);
+    for (let y = 0; y < H; y += 10) {
+      for (let x = (y%20===0?0:6); x < W; x += 12) {
+        ctx.fillStyle = rgba(t.light ? '#0f172a' : '#ffffff', 0.11*alphaBoost);
+        ctx.beginPath(); ctx.ellipse(x, y, 2.2, 3.6, 0, 0, Math.PI*2); ctx.fill();
+      }
+    }
+  } else if (bgId === 'c11') {
+    // Opta Tactical Heatmap Contours
+    const hx = W*(0.28 + r1*0.44), hy = H*(0.3 + r2*0.4);
+    const hg = ctx.createRadialGradient(hx, hy, 5, hx, hy, W*0.5);
+    hg.addColorStop(0, rgba(t.a1, 0.55*alphaBoost));
+    hg.addColorStop(0.5, rgba(t.a2, 0.22*alphaBoost));
+    hg.addColorStop(1, rgba(t.a1, 0));
+    ctx.fillStyle = hg; ctx.fillRect(0,0,W,H);
+    for (let r = 28; r < W*0.75; r += 30) {
+      ctx.strokeStyle = rgba(r%60===28 ? t.a1 : t.a2, 0.26*alphaBoost); ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let a = 0; a <= Math.PI*2 + 0.1; a += 0.15) {
+        const wob = 1 + 0.14*Math.sin(a*3 + r*0.03) + 0.08*Math.cos(a*5 - r1*6);
+        const px = hx + Math.cos(a)*r*wob*1.15, py = hy + Math.sin(a)*r*wob*0.85;
+        if (a === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath(); ctx.stroke();
+    }
+  } else if (bgId === 'c12') {
+    // High-Speed Aero Light Trails
+    ctx.globalCompositeOperation = compOp;
+    for (let i = 0; i < 36; i++) {
+      const y = rng()*H, len = 120 + rng()*380, x = rng()*W - 80, h = 1.5 + rng()*5;
+      const lg = ctx.createLinearGradient(x, y, x+len, y-len*0.25);
+      lg.addColorStop(0, rgba(t.a1, 0));
+      lg.addColorStop(0.5, rgba(i%2===0?t.a1:t.a2, 0.45*alphaBoost));
+      lg.addColorStop(1, rgba('#ffffff', 0));
+      ctx.strokeStyle = lg; ctx.lineWidth = h;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + len, y - len*0.25); ctx.stroke();
+    }
+  } else if (bgId === 'c13') {
+    // Magazine Halftone & Torn Poster
+    for (let y = 0; y < H; y += 16) {
+      for (let x = 0; x < W; x += 16) {
+        const dist = Math.hypot(x - W*0.8, y - H*0.2) / (W*0.95);
+        const rad = Math.max(0.5, (1 - dist) * 5.8);
+        ctx.fillStyle = rgba(t.a1, 0.32 * alphaBoost);
+        ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI*2); ctx.fill();
+      }
+    }
+    ctx.fillStyle = rgba(t.a2, 0.16*alphaBoost);
+    ctx.beginPath(); ctx.moveTo(0, H*0.72);
+    for (let x = 0; x <= W; x += 28) ctx.lineTo(x, H*0.72 + (rng()-0.5)*22);
+    ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath(); ctx.fill();
+  } else if (bgId === 'c14') {
+    // Obsidian Low-Poly Crystal Facets
+    const cols = 6, rows = 5;
+    const pts = [];
+    for (let j = 0; j <= rows; j++) {
+      const row = [];
+      for (let i = 0; i <= cols; i++) {
+        const jx = (i===0||i===cols)?0:(rng()-0.5)*(W/cols)*0.65;
+        const jy = (j===0||j===rows)?0:(rng()-0.5)*(H/rows)*0.65;
+        row.push([i*(W/cols)+jx, j*(H/rows)+jy]);
+      }
+      pts.push(row);
+    }
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const p1=pts[j][i], p2=pts[j][i+1], p3=pts[j+1][i+1], p4=pts[j+1][i];
+        [[p1,p2,p3],[p1,p3,p4]].forEach((tri, k) => {
+          const sh = (rng()*0.22 + (k*0.05)) * alphaBoost;
+          ctx.fillStyle = rng()>0.5 ? rgba(t.a1, sh) : rgba(t.a2, sh*0.7);
+          ctx.beginPath(); ctx.moveTo(tri[0][0],tri[0][1]); ctx.lineTo(tri[1][0],tri[1][1]); ctx.lineTo(tri[2][0],tri[2][1]); ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = rgba('#ffffff', 0.08*alphaBoost); ctx.lineWidth = 0.8; ctx.stroke();
+        });
+      }
+    }
+  } else if (bgId === 'c15') {
+    // UCL Deep Space Nebula & Bokeh
+    ctx.globalCompositeOperation = compOp;
+    for (let i = 0; i < 6; i++) {
+      const nx = rng()*W, ny = rng()*H, nr = W*(0.28 + rng()*0.3);
+      const ng = ctx.createRadialGradient(nx, ny, 4, nx, ny, nr);
+      ng.addColorStop(0, rgba(i%2===0?t.a1:t.a2, 0.36*alphaBoost)); ng.addColorStop(1, rgba(t.a1, 0));
+      ctx.fillStyle = ng; ctx.fillRect(0,0,W,H);
+    }
+    for (let i = 0; i < 95; i++) {
+      const sx = rng()*W, sy = rng()*H, sr = 0.7 + rng()*2.2;
+      ctx.fillStyle = rgba('#ffffff', (0.25 + rng()*0.7)*alphaBoost);
+      ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI*2); ctx.fill();
+    }
+  } else if (bgId === 'c16') {
+    // Broadcast HUD Scanlines & Glitch Blocks
+    for (let y = 0; y < H; y += 5) {
+      ctx.fillStyle = rgba(t.light ? '#000000' : '#ffffff', 0.045*alphaBoost);
+      ctx.fillRect(0, y, W, 1.5);
+    }
+    for (let i = 0; i < 18; i++) {
+      const gx = rng()*W, gy = rng()*H, gw = 40 + rng()*210, gh = 3 + rng()*14;
+      ctx.fillStyle = rgba(i%2===0?t.a1:t.a2, 0.24*alphaBoost);
+      ctx.fillRect(gx, gy, gw, gh);
+    }
+  } else if (bgId === 'c17') {
+    // Top-View Night Pitch Stripes & Center Circle
+    const bands = 10;
+    for (let i = 0; i < bands; i++) {
+      if (i%2===0) { ctx.fillStyle = rgba(t.a1, 0.07*alphaBoost); ctx.fillRect(i*(W/bands), 0, W/bands, H); }
+    }
+    const mg = ctx.createRadialGradient(W*0.5, H*0.5, 20, W*0.5, H*0.5, W*0.58);
+    mg.addColorStop(0, rgba(t.a1, 0.28*alphaBoost)); mg.addColorStop(1, rgba(t.bg1, 0));
+    ctx.fillStyle = mg; ctx.fillRect(0,0,W,H);
+    ctx.strokeStyle = rgba(t.light ? '#0f172a' : '#ffffff', 0.2*alphaBoost); ctx.lineWidth = 2.2;
+    ctx.strokeRect(26, 26, W-52, H-52);
+    ctx.beginPath(); ctx.moveTo(W/2, 26); ctx.lineTo(W/2, H-26); ctx.stroke();
+    ctx.beginPath(); ctx.arc(W/2, H/2, Math.min(W,H)*0.2, 0, Math.PI*2); ctx.stroke();
+    ctx.strokeRect(26, H*0.26, W*0.16, H*0.48);
+    ctx.strokeRect(W-26-W*0.16, H*0.26, W*0.16, H*0.48);
+  } else if (bgId === 'c18') {
+    // Sports Impact Radial Speedburst
+    ctx.globalCompositeOperation = compOp;
+    const cx = W*(0.5 + (r1-0.5)*0.2), cy = H*(0.5 + (r2-0.5)*0.2);
+    for (let i = 0; i < 42; i++) {
+      const a = (i / 42) * Math.PI * 2 + r3;
+      const da = 0.015 + rng()*0.035;
+      const rg = ctx.createRadialGradient(cx, cy, 40, cx, cy, Math.max(W,H));
+      rg.addColorStop(0, rgba(t.a1, 0));
+      rg.addColorStop(0.55, rgba(i%2===0?t.a1:t.a2, 0.25*alphaBoost));
+      rg.addColorStop(1, rgba(t.a1, 0.04));
+      ctx.fillStyle = rg;
+      ctx.beginPath(); ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, Math.max(W,H)*1.2, a, a + da);
+      ctx.closePath(); ctx.fill();
+    }
+  } else if (bgId === 'c19') {
+    // Midnight Duotone Aurora Mist
+    ctx.globalCompositeOperation = compOp;
+    for (let i = 0; i < 5; i++) {
+      const ax = W*(0.15 + i*0.18), ay = H*(0.2 + (i%2)*0.45);
+      const ag = ctx.createRadialGradient(ax, ay, 10, ax, ay, W*0.52);
+      ag.addColorStop(0, rgba(i%2===0?t.a1:t.a2, 0.42*alphaBoost));
+      ag.addColorStop(0.6, rgba(t.a2, 0.1*alphaBoost));
+      ag.addColorStop(1, rgba(t.a1, 0));
+      ctx.fillStyle = ag; ctx.fillRect(0,0,W,H);
+    }
+  } else {
+    // c20: Luxury Brushed Metal & Gold Leaf Particles
+    for (let y = 0; y < H; y += 2) {
+      ctx.fillStyle = rgba(y%4===0 ? t.a1 : '#ffffff', (0.02 + rng()*0.045)*alphaBoost);
+      ctx.fillRect(0, y, W, 1.2);
+    }
+    const sheen = ctx.createLinearGradient(0, 0, W, H);
+    sheen.addColorStop(0, rgba(t.a1, 0));
+    sheen.addColorStop(0.45, rgba(t.a2, 0.28*alphaBoost));
+    sheen.addColorStop(0.55, rgba('#ffffff', 0.18*alphaBoost));
+    sheen.addColorStop(1, rgba(t.a1, 0));
+    ctx.fillStyle = sheen; ctx.fillRect(0,0,W,H);
+    for (let i = 0; i < 48; i++) {
+      ctx.fillStyle = rgba(i%2===0?t.a1:t.a2, (0.3+rng()*0.55)*alphaBoost);
+      ctx.save(); ctx.translate(rng()*W, rng()*H); ctx.rotate(rng()*Math.PI);
+      ctx.fillRect(-3, -2, 6 + rng()*6, 3 + rng()*4); ctx.restore();
+    }
+  }
+  ctx.restore();
+
+  // Subtle Film Grain (unique pixel hash per render for anti-duplicate)
+  if (grn > 0.01) {
+    const count = Math.floor(W * H * 0.04 * grn);
+    for (let i = 0; i < count; i++) {
+      ctx.fillStyle = rng() > 0.5 ? `rgba(255,255,255,${grn*0.42})` : `rgba(0,0,0,${grn*0.42})`;
+      ctx.fillRect(rng()*W, rng()*H, 1.4, 1.4);
+    }
+  }
+  seed = savedSeed;
+}
+
+function logoImg(uri, sz) {
+  if (!uri) return '';
+  return `<img class="logo-glow" src="${uri}" style="width:${sz}px;height:${sz}px;" />`;
+}
+
+function buildDailyRowsHtml(t, isWide, maxN) {
+  const items = (INIT.daily_items || []).slice(0, maxN);
+  if (!items.length) {
+    return `<div style="padding:14px;border-radius:10px;background:${t.light?'rgba(15,23,42,0.06)':'rgba(15,23,42,0.55)'};font-size:14px;">오늘의 이적시장 주요 루머 요약</div>`;
+  }
+  const rowBg = t.light ? 'rgba(255,255,255,0.78)' : 'rgba(10,16,32,0.68)';
+  const bdr = t.light ? 'rgba(15,23,42,0.12)' : rgba(t.a1, 0.35);
+  return items.map((it, idx) => {
+    const lg = it.logo ? `<img src="${it.logo}" style="width:${isWide?26:30}px;height:${isWide?26:30}px;object-fit:contain;flex-shrink:0;" />` : `<span style="font-size:${isWide?18:20}px;">⚽</span>`;
+    return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:${isWide?'7px 11px':'9px 13px'};background:${rowBg};border:1px solid ${bdr};border-radius:10px;">
+      <div style="display:flex;align-items:center;gap:9px;min-width:0;flex:1;">
+        <span style="font-size:12px;font-weight:900;color:${t.a1};min-width:18px;">0${idx+1}</span>
+        ${lg}
+        <div style="min-width:0;">
+          <div style="font-size:${isWide?13.5:15}px;font-weight:900;color:${t.tx};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(it.player)} <span style="font-weight:700;opacity:0.82;font-size:${isWide?11.5:12.5}px;">(${esc(it.route)})</span></div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+        <span style="font-size:11px;font-weight:800;color:${t.light?t.a2:t.a2};">${esc(it.fee)}</span>
+        <span style="font-size:10.5px;font-weight:900;padding:3px 7px;border-radius:6px;background:${t.a1};color:${t.light?'#ffffff':'#020617'};">${esc(it.stage)}</span>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function buildForegroundHtml(layoutId, t, isWide, badge, dateTxt, titleRaw, subTxt, wmTxt) {
+  const titleHtml = fmtTitle(titleRaw, t);
+  const fLogo = INIT.from_logo || '';
+  const tLogo = INIT.to_logo || '';
+  const fName = INIT.from_name || '';
+  const tName = INIT.to_name || '';
+  const pad = isWide ? '26px 34px' : '34px 36px';
+  const titleSz = isWide ? '34px' : '40px';
+  const badgePill = `<span style="display:inline-block;background:${t.a1};color:${t.light?'#ffffff':'#020617'};font-weight:900;font-size:${isWide?12:13}px;padding:5px 13px;border-radius:999px;letter-spacing:0.6px;">${esc(badge)}</span>`;
+  const datePill = `<span style="font-size:${isWide?12:13}px;font-weight:800;color:${t.sub};letter-spacing:0.6px;">${esc(dateTxt)}</span>`;
+  const wmLine = `<span style="font-size:11px;font-weight:900;letter-spacing:1.5px;color:${t.sub};opacity:0.85;">${esc(wmTxt)}</span>`;
+
+  const matchupHtml = (sz) => {
+    if (fLogo && tLogo) {
+      return `<div style="display:flex;align-items:center;gap:14px;">${logoImg(fLogo, sz)}<span style="font-size:${Math.round(sz*0.42)}px;font-weight:900;color:${t.a1};">➔</span>${logoImg(tLogo, sz)}</div>`;
+    }
+    if (tLogo || fLogo) return logoImg(tLogo || fLogo, sz + 8);
+    return `<div style="font-size:${sz}px;">⚽</div>`;
+  };
+
+  // --- SINGLE 12 LAYOUTS ---
+  if (layoutId === 's01') {
+    return `<div style="padding:${pad};height:100%;display:flex;flex-direction:column;justify-content:space-between;align-items:center;text-align:center;">
+      <div style="width:100%;display:flex;justify-content:space-between;align-items:center;">${badgePill}${datePill}</div>
+      <div style="display:flex;flex-direction:column;align-items:center;gap:${isWide?12:18}px;">
+        ${matchupHtml(isWide?66:88)}
+        <div style="font-size:${titleSz};font-weight:900;line-height:1.25;color:${t.tx};text-shadow:0 4px 18px rgba(0,0,0,0.45);">${titleHtml}</div>
+        <div style="font-size:${isWide?15:17}px;font-weight:700;color:${t.sub};background:${t.light?'rgba(255,255,255,0.7)':'rgba(2,6,23,0.55)'};padding:7px 16px;border-radius:999px;border:1px solid ${rgba(t.a1,0.45)};">${esc(subTxt)}</div>
+      </div>
+      <div style="width:100%;display:flex;justify-content:space-between;align-items:center;border-top:1px solid ${rgba(t.tx,0.16)};padding-top:10px;">
+        <span style="font-size:12px;font-weight:800;color:${t.a1};">${esc(fName && tName ? `${fName} ➔ ${tName}` : 'TRANSFER SCOUTING')}</span>${wmLine}
+      </div>
+    </div>`;
+  }
+  if (layoutId === 's02') {
+    return `<div style="padding:${pad};height:100%;display:flex;flex-direction:column;justify-content:space-between;">
+      <div style="border-bottom:3px solid ${t.a1};padding-bottom:10px;display:flex;justify-content:space-between;align-items:flex-end;">
+        <div><div style="font-size:11px;font-weight:900;letter-spacing:2.5px;color:${t.a1};">SPECIAL EDITION · ${esc(dateTxt)}</div><div style="font-size:${isWide?22:26}px;font-weight:900;color:${t.tx};letter-spacing:-0.5px;">${esc(badge)}</div></div>
+        ${matchupHtml(isWide?46:54)}
+      </div>
+      <div style="margin:auto 0;">
+        <div style="font-size:${isWide?'36px':'44px'};font-weight:900;line-height:1.2;color:${t.tx};letter-spacing:-0.8px;">${titleHtml}</div>
+        <div style="margin-top:12px;font-size:${isWide?15:18}px;font-weight:700;color:${t.sub};">${esc(subTxt)}</div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid ${rgba(t.tx,0.2)};padding-top:10px;">
+        <span style="font-size:12px;font-weight:800;color:${t.tx};">EUROPE TRANSFER MAGAZINE</span>${wmLine}
+      </div>
+    </div>`;
+  }
+  if (layoutId === 's03') {
+    return `<div style="height:100%;display:flex;flex-direction:column;justify-content:space-between;">
+      <div style="padding:${pad};flex:1;display:flex;flex-direction:column;justify-content:space-between;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">${badgePill}${matchupHtml(isWide?52:64)}</div>
+        <div style="margin:auto 0;">
+          <div style="font-size:${isWide?'35px':'42px'};font-weight:900;line-height:1.22;color:${t.tx};">${titleHtml}</div>
+        </div>
+      </div>
+      <div style="background:${t.a1};color:${t.light?'#ffffff':'#020617'};padding:14px 28px;display:flex;justify-content:space-between;align-items:center;gap:12px;">
+        <div style="font-size:${isWide?15:17}px;font-weight:900;">⚡ ${esc(subTxt)}</div>
+        <div style="font-size:11.5px;font-weight:900;opacity:0.9;white-space:nowrap;">${esc(dateTxt)} · ${esc(wmTxt)}</div>
+      </div>
+    </div>`;
+  }
+  if (layoutId === 's04') {
+    const boxBg = t.light ? 'rgba(255,255,255,0.78)' : 'rgba(2,6,23,0.62)';
+    return `<div style="padding:${pad};height:100%;display:flex;flex-direction:column;justify-content:space-between;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">${badgePill}${datePill}</div>
+      <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:14px;align-items:center;margin:${isWide?'8px':'16px'} 0;">
+        <div style="background:${boxBg};border:1px solid ${rgba(t.tx,0.16)};border-radius:14px;padding:${isWide?12:18}px;text-align:center;">
+          ${logoImg(fLogo, isWide?58:78) || '<div style="font-size:44px;">🏟️</div>'}
+          <div style="margin-top:6px;font-size:13px;font-weight:900;color:${t.sub};">${esc(fName || '원소속팀')}</div>
+        </div>
+        <div style="font-size:28px;font-weight:900;color:${t.a1};">➔</div>
+        <div style="background:${boxBg};border:2px solid ${t.a1};border-radius:14px;padding:${isWide?12:18}px;text-align:center;">
+          ${logoImg(tLogo, isWide?58:78) || '<div style="font-size:44px;">⚽</div>'}
+          <div style="margin-top:6px;font-size:13px;font-weight:900;color:${t.tx};">${esc(tName || '영입구단')}</div>
+        </div>
+      </div>
+      <div style="text-align:center;">
+        <div style="font-size:${isWide?'28px':'34px'};font-weight:900;line-height:1.26;color:${t.tx};">${titleHtml}</div>
+        <div style="margin-top:6px;font-size:14px;font-weight:700;color:${t.sub};">${esc(subTxt)} &nbsp;·&nbsp; ${esc(wmTxt)}</div>
+      </div>
+    </div>`;
+  }
+  if (layoutId === 's05') {
+    return `<div style="padding:18px;height:100%;">
+      <div style="height:100%;border:2px solid ${t.a1};border-radius:12px;padding:6px;">
+        <div style="height:100%;border:1px solid ${rgba(t.a2,0.5)};border-radius:8px;padding:${isWide?'20px 28px':'28px'};display:flex;flex-direction:column;justify-content:space-between;align-items:center;text-align:center;">
+          <div style="font-size:12px;font-weight:900;letter-spacing:3px;color:${t.a1};">★ ${esc(badge)} ★</div>
+          ${matchupHtml(isWide?62:82)}
+          <div style="font-size:${isWide?'32px':'38px'};font-weight:900;line-height:1.25;color:${t.tx};">${titleHtml}</div>
+          <div style="font-size:15px;font-weight:700;color:${t.sub};">${esc(subTxt)}</div>
+          <div style="font-size:11px;font-weight:800;color:${t.a1};letter-spacing:1.4px;">${esc(dateTxt)} · ${esc(wmTxt)}</div>
+        </div>
+      </div>
+    </div>`;
+  }
+  if (layoutId === 's06') {
+    const panelBg = t.light ? 'rgba(255,255,255,0.84)' : 'rgba(2,6,23,0.72)';
+    return `<div style="padding:${pad};height:100%;display:grid;grid-template-columns:1.45fr 0.85fr;gap:18px;align-items:center;">
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <div>${badgePill}</div>
+        <div style="font-size:${isWide?'32px':'36px'};font-weight:900;line-height:1.24;color:${t.tx};">${titleHtml}</div>
+        <div style="font-size:14px;font-weight:700;color:${t.sub};">${esc(subTxt)}</div>
+        <div style="margin-top:6px;">${wmLine}</div>
+      </div>
+      <div style="background:${panelBg};border:1px solid ${rgba(t.a1,0.5)};border-radius:14px;padding:16px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;">
+        ${matchupHtml(isWide?50:58)}
+        <div style="width:100%;border-top:1px solid ${rgba(t.tx,0.14)};padding-top:10px;">
+          <div style="font-size:11px;color:${t.sub};font-weight:700;">TRANSFER FEE / STATUS</div>
+          <div style="font-size:14px;font-weight:900;color:${t.a1};margin-top:3px;">${esc(INIT.fee_short || subTxt.slice(0,20))}</div>
+        </div>
+        <div style="width:100%;border-top:1px solid ${rgba(t.tx,0.14)};padding-top:10px;">
+          <div style="font-size:11px;color:${t.sub};font-weight:700;">DATE / REPORT</div>
+          <div style="font-size:13px;font-weight:800;color:${t.tx};margin-top:2px;">${esc(dateTxt)}</div>
+        </div>
+      </div>
+    </div>`;
+  }
+  if (layoutId === 's07') {
+    return `<div style="height:100%;display:flex;">
+      <div style="width:16px;background:linear-gradient(180deg,${t.a1},${t.a2});flex-shrink:0;"></div>
+      <div style="flex:1;padding:${pad};display:flex;flex-direction:column;justify-content:space-between;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">${badgePill}${datePill}</div>
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          ${matchupHtml(isWide?56:72)}
+          <div style="font-size:${isWide?'34px':'42px'};font-weight:900;line-height:1.22;color:${t.tx};">${titleHtml}</div>
+          <div style="font-size:16px;font-weight:700;color:${t.sub};">${esc(subTxt)}</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;">${wmLine}<span style="font-size:12px;font-weight:900;color:${t.a1};">EXCLUSIVE BRIEF</span></div>
+      </div>
+    </div>`;
+  }
+  if (layoutId === 's08') {
+    const glass = t.light ? 'rgba(255,255,255,0.72)' : 'rgba(15,23,42,0.58)';
+    return `<div style="padding:${isWide?'24px 36px':'38px'};height:100%;display:flex;align-items:center;justify-content:center;">
+      <div style="width:100%;background:${glass};border:1px solid ${rgba(t.tx,0.22)};border-radius:18px;padding:${isWide?'22px 28px':'30px'};box-shadow:0 16px 40px rgba(0,0,0,0.35);display:flex;flex-direction:column;gap:${isWide?12:18}px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">${badgePill}${matchupHtml(isWide?48:58)}</div>
+        <div style="font-size:${isWide?'31px':'37px'};font-weight:900;line-height:1.25;color:${t.tx};">${titleHtml}</div>
+        <div style="font-size:15px;font-weight:700;color:${t.sub};">${esc(subTxt)}</div>
+        <div style="display:flex;justify-content:space-between;border-top:1px solid ${rgba(t.tx,0.14)};padding-top:10px;">${datePill}${wmLine}</div>
+      </div>
+    </div>`;
+  }
+  if (layoutId === 's09') {
+    return `<div style="padding:${pad};height:100%;display:flex;flex-direction:column;justify-content:space-between;position:relative;">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-left:3px solid ${t.a1};border-right:3px solid ${t.a1};padding:4px 12px;">
+        <span style="font-size:12px;font-weight:900;color:${t.a1};">🎯 TARGET LOCKED · ${esc(badge)}</span>${datePill}
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin:auto 0;">
+        <div style="flex:1;">
+          <div style="font-size:${isWide?'33px':'39px'};font-weight:900;line-height:1.23;color:${t.tx};">${titleHtml}</div>
+          <div style="margin-top:10px;font-size:15px;font-weight:700;color:${t.sub};">${esc(subTxt)}</div>
+        </div>
+        <div style="width:${isWide?120:144}px;height:${isWide?120:144}px;border-radius:50%;border:2px dashed ${t.a1};display:flex;align-items:center;justify-content:center;flex-shrink:0;background:${rgba(t.a1,0.08)};">
+          ${logoImg(tLogo || fLogo, isWide?72:88) || '<span style="font-size:52px;">⚽</span>'}
+        </div>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:800;color:${t.sub};"><span>SCOUTING RADAR V9.0</span>${wmLine}</div>
+    </div>`;
+  }
+  if (layoutId === 's10') {
+    const tkBg = t.light ? 'rgba(255,255,255,0.88)' : 'rgba(10,16,32,0.78)';
+    return `<div style="padding:${isWide?'24px 32px':'36px'};height:100%;display:flex;align-items:center;">
+      <div style="width:100%;background:${tkBg};border:2px solid ${t.a1};border-radius:16px;overflow:hidden;display:flex;flex-direction:column;">
+        <div style="background:${t.a1};color:${t.light?'#ffffff':'#020617'};padding:10px 20px;display:flex;justify-content:space-between;font-weight:900;font-size:13px;">
+          <span>🎟️ TRANSFER PASS · ${esc(badge)}</span><span>${esc(dateTxt)}</span>
+        </div>
+        <div style="padding:${isWide?'18px 22px':'26px 24px'};display:flex;flex-direction:column;gap:14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;">${matchupHtml(isWide?54:68)}<span style="font-size:12px;font-weight:900;color:${t.a1};">${esc(fName && tName ? `${fName} ➔ ${tName}` : '')}</span></div>
+          <div style="font-size:${isWide?'30px':'36px'};font-weight:900;line-height:1.25;color:${t.tx};">${titleHtml}</div>
+        </div>
+        <div style="border-top:2px dashed ${rgba(t.a1,0.55)};padding:12px 22px;display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-size:14px;font-weight:800;color:${t.sub};">${esc(subTxt)}</span>${wmLine}
+        </div>
+      </div>
+    </div>`;
+  }
+  if (layoutId === 's11') {
+    return `<div style="height:100%;display:flex;flex-direction:column;justify-content:space-between;">
+      <div style="background:linear-gradient(90deg,${t.a1},${t.a2});padding:13px 28px;display:flex;justify-content:space-between;align-items:center;color:${t.light?'#ffffff':'#020617'};">
+        <span style="font-size:15px;font-weight:900;letter-spacing:0.8px;">📺 ${esc(badge)}</span>
+        <span style="font-size:12px;font-weight:900;">${esc(dateTxt)}</span>
+      </div>
+      <div style="padding:${pad};flex:1;display:flex;flex-direction:column;justify-content:space-between;">
+        <div style="margin:auto 0;display:flex;flex-direction:column;gap:14px;">
+          ${matchupHtml(isWide?60:76)}
+          <div style="font-size:${isWide?'34px':'41px'};font-weight:900;line-height:1.22;color:${t.tx};">${titleHtml}</div>
+          <div style="font-size:16px;font-weight:700;color:${t.sub};">${esc(subTxt)}</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;border-top:1px solid ${rgba(t.tx,0.16)};padding-top:10px;">
+          <span style="font-size:12px;font-weight:800;color:${t.a1};">LIVE TRANSFER CENTER</span>${wmLine}
+        </div>
+      </div>
+    </div>`;
+  }
+  if (layoutId === 's12') {
+    const bigWm = tLogo || fLogo;
+    return `<div style="padding:${pad};height:100%;display:flex;flex-direction:column;justify-content:space-between;position:relative;overflow:hidden;">
+      ${bigWm ? `<img src="${bigWm}" style="position:absolute;right:-24px;bottom:-24px;width:${isWide?220:290}px;height:${isWide?220:290}px;object-fit:contain;opacity:0.16;pointer-events:none;" />` : ''}
+      <div style="display:flex;justify-content:space-between;align-items:center;position:relative;z-index:2;">${badgePill}${datePill}</div>
+      <div style="position:relative;z-index:2;max-width:88%;">
+        <div style="font-size:${isWide?'38px':'46px'};font-weight:900;line-height:1.18;color:${t.tx};letter-spacing:-1px;">${titleHtml}</div>
+        <div style="margin-top:14px;font-size:16px;font-weight:700;color:${t.sub};">${esc(subTxt)}</div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;position:relative;z-index:2;">
+        ${matchupHtml(36)}${wmLine}
+      </div>
+    </div>`;
+  }
+
+  // --- DAILY DIGEST 8 LAYOUTS (d01 ~ d08) ---
+  if (layoutId === 'd01') {
+    return `<div style="padding:${pad};height:100%;display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">${badgePill}${datePill}</div>
+      <div style="font-size:${isWide?'26px':'32px'};font-weight:900;line-height:1.22;color:${t.tx};">${titleHtml}</div>
+      <div style="display:flex;flex-direction:column;gap:${isWide?6:9}px;flex:1;justify-content:center;">${buildDailyRowsHtml(t, isWide, isWide?3:4)}</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid ${rgba(t.tx,0.16)};padding-top:8px;">
+        <span style="font-size:12px;font-weight:700;color:${t.sub};">${esc(subTxt)}</span>${wmLine}
+      </div>
+    </div>`;
+  }
+  if (layoutId === 'd02') {
+    const parts = (dateTxt || '').match(/\d+/g) || ['12','10'];
+    const mStr = parts.length >= 2 ? parts[parts.length-2] : '12';
+    const dStr = parts.length >= 1 ? parts[parts.length-1] : '10';
+    return `<div style="padding:${pad};height:100%;display:flex;flex-direction:column;justify-content:space-between;gap:12px;">
+      <div style="display:flex;align-items:center;gap:16px;">
+        <div style="background:${t.a1};color:${t.light?'#ffffff':'#020617'};border-radius:14px;padding:${isWide?'8px 14px':'12px 18px'};text-align:center;flex-shrink:0;">
+          <div style="font-size:11px;font-weight:900;">${mStr}월</div>
+          <div style="font-size:${isWide?28:34}px;font-weight:900;line-height:1;">${dStr}</div>
+        </div>
+        <div>
+          <div style="font-size:11px;font-weight:900;color:${t.a1};letter-spacing:1.2px;">${esc(badge)}</div>
+          <div style="font-size:${isWide?'24px':'30px'};font-weight:900;line-height:1.22;color:${t.tx};margin-top:3px;">${titleHtml}</div>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:${isWide?6:9}px;flex:1;justify-content:center;">${buildDailyRowsHtml(t, isWide, 3)}</div>
+      <div style="display:flex;justify-content:space-between;">
+        <span style="font-size:12px;font-weight:700;color:${t.sub};">${esc(subTxt)}</span>${wmLine}
+      </div>
+    </div>`;
+  }
+  if (layoutId === 'd03') {
+    return `<div style="padding:${pad};height:100%;display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+      <div style="border-top:4px solid ${t.a1};border-bottom:2px solid ${t.tx};padding:8px 0;display:flex;justify-content:space-between;align-items:center;">
+        <span style="font-size:${isWide?17:20}px;font-weight:900;color:${t.tx};letter-spacing:1px;">THE TRANSFER DAILY</span>
+        <span style="font-size:12px;font-weight:800;color:${t.a1};">${esc(dateTxt)}</span>
+      </div>
+      <div style="font-size:${isWide?'26px':'33px'};font-weight:900;line-height:1.2;color:${t.tx};">${titleHtml}</div>
+      <div style="display:flex;flex-direction:column;gap:${isWide?6:8}px;flex:1;justify-content:center;">${buildDailyRowsHtml(t, isWide, isWide?3:4)}</div>
+      <div style="display:flex;justify-content:space-between;font-size:11.5px;color:${t.sub};"><span>${esc(subTxt)}</span>${wmLine}</div>
+    </div>`;
+  }
+  if (layoutId === 'd04') {
+    return `<div style="height:100%;display:flex;flex-direction:column;justify-content:space-between;">
+      <div style="background:${t.a1};color:${t.light?'#ffffff':'#020617'};padding:11px 26px;display:flex;justify-content:space-between;align-items:center;">
+        <span style="font-size:14px;font-weight:900;">📡 ${esc(badge)}</span><span style="font-size:12px;font-weight:900;">${esc(dateTxt)}</span>
+      </div>
+      <div style="padding:${isWide?'16px 28px':'24px 30px'};flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <div style="font-size:${isWide?'24px':'30px'};font-weight:900;line-height:1.22;color:${t.tx};">${titleHtml}</div>
+        <div style="display:flex;flex-direction:column;gap:${isWide?6:9}px;">${buildDailyRowsHtml(t, isWide, 3)}</div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;color:${t.sub};"><span>${esc(subTxt)}</span>${wmLine}</div>
+      </div>
+    </div>`;
+  }
+  if (layoutId === 'd05') {
+    const items = (INIT.daily_items || []).slice(0, 3);
+    const medals = ['🥇','🥈','🥉'];
+    const rowBg = t.light ? 'rgba(255,255,255,0.84)' : 'rgba(10,16,32,0.74)';
+    const cards = items.map((it, i) => `<div style="display:flex;align-items:center;gap:12px;padding:${isWide?'8px 12px':'11px 14px'};background:${rowBg};border-left:4px solid ${i===0?t.a1:t.a2};border-radius:10px;">
+      <span style="font-size:${isWide?20:24}px;">${medals[i]}</span>
+      ${it.logo ? `<img src="${it.logo}" style="width:${isWide?28:34}px;height:${isWide?28:34}px;object-fit:contain;" />` : ''}
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:${isWide?14:16}px;font-weight:900;color:${t.tx};">${esc(it.player)} <span style="font-size:12px;color:${t.sub};">${esc(it.route)}</span></div>
+        <div style="font-size:11.5px;font-weight:800;color:${t.a1};">${esc(it.fee)} · ${esc(it.stage)}</div>
+      </div>
+    </div>`).join('');
+    return `<div style="padding:${pad};height:100%;display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">${badgePill}${datePill}</div>
+      <div style="font-size:${isWide?'25px':'31px'};font-weight:900;line-height:1.22;color:${t.tx};">${titleHtml}</div>
+      <div style="display:flex;flex-direction:column;gap:${isWide?7:10}px;flex:1;justify-content:center;">${cards}</div>
+      <div style="display:flex;justify-content:space-between;">${wmLine}<span style="font-size:12px;font-weight:800;color:${t.a1};">${esc(subTxt)}</span></div>
+    </div>`;
+  }
+  if (layoutId === 'd06') {
+    const glass = t.light ? 'rgba(255,255,255,0.74)' : 'rgba(10,16,32,0.58)';
+    return `<div style="padding:${isWide?'18px 26px':'28px'};height:100%;display:flex;align-items:center;">
+      <div style="width:100%;height:100%;background:${glass};border:1px solid ${rgba(t.tx,0.2)};border-radius:16px;padding:${isWide?'16px 22px':'24px'};display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">${badgePill}${datePill}</div>
+        <div style="font-size:${isWide?'24px':'30px'};font-weight:900;line-height:1.22;color:${t.tx};">${titleHtml}</div>
+        <div style="display:flex;flex-direction:column;gap:${isWide?6:8}px;">${buildDailyRowsHtml(t, isWide, 3)}</div>
+        <div style="display:flex;justify-content:space-between;border-top:1px solid ${rgba(t.tx,0.14)};padding-top:8px;">
+          <span style="font-size:11.5px;color:${t.sub};">${esc(subTxt)}</span>${wmLine}
+        </div>
+      </div>
+    </div>`;
+  }
+  if (layoutId === 'd07') {
+    const cnt = (INIT.daily_items || []).length || 5;
+    return `<div style="padding:${pad};height:100%;display:grid;grid-template-columns:${isWide?'0.95fr 1.25fr':'1fr'};gap:14px;align-items:center;">
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div>${badgePill}</div>
+        <div style="font-size:${isWide?'28px':'32px'};font-weight:900;line-height:1.2;color:${t.tx};">${titleHtml}</div>
+        <div style="font-size:13px;font-weight:800;color:${t.a1};">${esc(dateTxt)} · 핵심 ${cnt}건 요약</div>
+        <div style="font-size:12px;color:${t.sub};">${esc(subTxt)}</div>
+        ${wmLine}
+      </div>
+      <div style="display:flex;flex-direction:column;gap:${isWide?7:9}px;">${buildDailyRowsHtml(t, isWide, 3)}</div>
+    </div>`;
+  }
+  // d08: Cinematic Daily Cover Ticker
+  const items = (INIT.daily_items || []).slice(0, 3);
+  const ticker = items.map(it => `⚽ ${esc(it.player)} (${esc(it.route)})`).join('   ·   ');
+  return `<div style="height:100%;display:flex;flex-direction:column;justify-content:space-between;">
+    <div style="padding:${pad};flex:1;display:flex;flex-direction:column;justify-content:space-between;align-items:center;text-align:center;">
+      <div style="width:100%;display:flex;justify-content:space-between;align-items:center;">${badgePill}${datePill}</div>
+      <div style="margin:auto 0;display:flex;flex-direction:column;align-items:center;gap:14px;">
+        <div style="font-size:${isWide?'36px':'44px'};font-weight:900;line-height:1.2;color:${t.tx};">${titleHtml}</div>
+        <div style="font-size:16px;font-weight:700;color:${t.sub};">${esc(subTxt)}</div>
+      </div>
+      <div>${wmLine}</div>
+    </div>
+    <div style="background:${t.a1};color:${t.light?'#ffffff':'#020617'};padding:12px 22px;font-size:13px;font-weight:900;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+      ${ticker || esc(subTxt)}
+    </div>
+  </div>`;
+}
+
+function renderAll() {
+  const t = THEMES.find(x => x.id === document.getElementById('sel-theme').value) || THEMES[0];
+  const bgId = document.getElementById('sel-bg').value || 'c01';
+  const layoutId = document.getElementById('sel-layout').value || 's01';
+  const inten = parseInt(document.getElementById('rng-int').value, 10) / 100;
+  const grn = parseInt(document.getElementById('rng-grn').value, 10) / 100;
+  document.getElementById('val-int').textContent = Math.round(inten*100) + '%';
+  document.getElementById('val-grn').textContent = Math.round(grn*100) + '%';
+
+  const isWide = ratio === '16:9';
+  const W = isWide ? 720 : 640;
+  const H = isWide ? 405 : 640;
+  const stage = document.getElementById('thumb-stage');
+  stage.style.width = W + 'px';
+  stage.style.height = H + 'px';
+
+  drawCinematicCanvas(document.getElementById('bg-cv'), W, H, bgId, t, inten, grn);
+
+  const photoEl = document.getElementById('bg-photo');
+  const scrimEl = document.getElementById('bg-scrim');
+  if (uploadedPhotoUrl) {
+    photoEl.src = uploadedPhotoUrl;
+    photoEl.style.display = 'block';
+    scrimEl.style.background = t.light
+      ? `linear-gradient(160deg, ${rgba(t.bg1, 0.72)}, ${rgba(t.bg2, 0.85)})`
+      : `linear-gradient(160deg, rgba(2,6,23,0.58), rgba(2,6,23,0.84))`;
+  } else {
+    photoEl.style.display = 'none';
+    scrimEl.style.background = t.light
+      ? 'radial-gradient(circle at center, transparent 45%, rgba(15,23,42,0.08) 100%)'
+      : 'radial-gradient(circle at center, transparent 38%, rgba(0,0,0,0.48) 100%)';
+  }
+
+  const badge = document.getElementById('inp-badge').value;
+  const dateTxt = document.getElementById('inp-date').value;
+  const titleRaw = document.getElementById('inp-title').value;
+  const subTxt = document.getElementById('inp-sub').value;
+  const wmTxt = document.getElementById('inp-wm').value;
+
+  document.getElementById('fg-layer').innerHTML = buildForegroundHtml(layoutId, t, isWide, badge, dateTxt, titleRaw, subTxt, wmTxt);
+  const layObj = LAYOUTS.find(x => x.id === layoutId);
+  const bgObj = BGS.find(x => x.id === bgId);
+  document.getElementById('meta-info').textContent = `${t.name.split(' ')[1]} · ${bgObj ? bgObj.name.slice(4, 15) : ''} · ${layObj ? layObj.mode === 'daily' ? '당일 총정리' : '단일 속보' : ''}`;
+}
+
+async function downloadPng() {
+  const msg = document.getElementById('st-msg');
+  msg.textContent = '⏳ 2배 고화질 PNG 렌더링 중...';
+  try {
+    const el = document.getElementById('thumb-stage');
+    const canvas = await html2canvas(el, { scale: 2, useCORS: true, backgroundColor: null });
+    const a = document.createElement('a');
+    const tag = ratio === '1:1' ? 'blog_1x1' : 'cafe_16x9';
+    a.download = `transfer_thumb_${tag}_${Date.now().toString().slice(-5)}.png`;
+    a.href = canvas.toDataURL('image/png');
+    a.click();
+    msg.textContent = '✅ 고화질 PNG 저장 완료!';
+  } catch (e) {
+    msg.textContent = '⚠️ 저장 중 오류: ' + e.message;
+  }
+}
+
+populateSelects();
+renderAll();
+</script></body></html>"""
+
+def render_thumbnail_studio_v9(
+    glogos: dict,
+    widget_key: str = "ts_board",
+    mode: str = "daily",
+    board_items: list = None,
+    single_item: dict = None,
+    single_ai: dict = None,
+    selected_date: str = "",
+    custom_title: str = "",
+):
+    """V9.0 ULTRA 자체 썸네일 스튜디오 (테마 30 × Canvas 시네마틱 배경 20 × 레이아웃 20 · 구글 드라이브 실제 로고 연동)"""
+    date_lbl = selected_date.replace("-", ".") if selected_date else datetime.now(KST).strftime("%Y.%m.%d")
+    wm_default = st.session_state.get("thumb_watermark", "TRANSFER INSIGHT")
+
+    # 1) 데이터 소스 준비 (보드 총정리/보드 내 개별 선택 OR 개별 기사 직접 호출)
+    daily_items_payload = []
+    extra_clubs = []
+    default_from, default_to = "없음", "없음"
+    single_badge, single_title, single_sub, fee_short = "BREAKING NEWS", "이적시장 **핵심 속보**", "유럽 현지 1티어 속보 요약", ""
+    daily_badge = "DAILY TRANSFER DIGEST"
+    daily_title = f"{date_lbl[5:].replace('.', '월 ')}일 유럽 이적시장 **핵심 총정리**" if not custom_title else f"**{custom_title}**"
+    daily_sub = f"공신력 1~2티어 엄선 {min(len(board_items or []), 10)}건 브리핑"
+
+    if board_items:
+        for it in board_items[:5]:
+            extra_clubs.extend([it.get("from_c", ""), it.get("to_c", "")])
+            daily_items_payload.append({
+                "player": s_str(it.get("player")),
+                "route": f"{s_str(it.get('from_c'))}➔{s_str(it.get('to_c'))}",
+                "fee": s_str(it.get("fee")),
+                "stage": s_str(it.get("stage")),
+                "logo": _logo_b64_uri(it.get("to_c") or it.get("from_c"), glogos),
+            })
+
+    if single_item is not None:
+        # 개별 기사 카드에서 호출된 경우
+        if single_ai:
+            p_n = s_str(single_ai.get("player_name"), "선수")
+            default_from = s_str(single_ai.get("from_club"), "없음")
+            default_to = s_str(single_ai.get("to_club"), "없음")
+            stg_s = s_str(single_ai.get("stage"), single_item.get("stage", "속보"))
+            fee_s = format_fee_with_krw(s_str(single_ai.get("fee"), single_item.get("fee", "")))
+            single_badge = f"TIER {single_item.get('tier', 1)} · {stg_s}"
+            single_title = f"**{p_n}**, {default_to} 행?\n{s_str(single_ai.get('headline_ko'), single_item.get('title_ko', ''))[:28]}"
+            single_sub = f"{default_from} ➔ {default_to} · {fee_s}"
+            fee_short = s_str(single_ai.get("fee"), single_item.get("fee", ""))
+        else:
+            clubs_found = [c[0] for c in single_item.get("clubs", [])]
+            if len(clubs_found) >= 2:
+                default_from, default_to = clubs_found[0], clubs_found[1]
+            elif len(clubs_found) == 1:
+                default_to = clubs_found[0]
+            single_badge = f"TIER {single_item.get('tier', 1)} · {single_item.get('stage', '이적설')}"
+            single_title = s_str(single_item.get("title_ko", ""))[:44]
+            single_sub = f"{single_item.get('source', '')} · {format_fee_with_krw(single_item.get('fee', ''))}"
+            fee_short = s_str(single_item.get("fee", ""))
+        extra_clubs.extend([default_from, default_to])
+        active_mode = "single"
+    else:
+        # 이적 보드 탭에서 호출된 경우: 당일 총정리 vs 특정 선수 선택 가능
+        pick_opts = ["📅 당일 총정리 (보드 전체 요약)"]
+        pick_map = {}
+        for idx_p, it in enumerate((board_items or [])[:25], 1):
+            lbl = f"⚡ [{idx_p}] {it['player']} ({it['from_c']} ➔ {it['to_c']} | {it['stage']})"
+            pick_opts.append(lbl)
+            pick_map[lbl] = it
+
+        sc1, sc2, sc3, sc4 = st.columns([2.0, 1.1, 1.1, 1.1])
+        with sc1:
+            chosen_src = st.selectbox("🎯 썸네일 제작 대상", pick_opts, key=f"ts_src_{widget_key}")
+        if chosen_src in pick_map:
+            sel_it = pick_map[chosen_src]
+            active_mode = "single"
+            default_from = sel_it.get("from_c") or "없음"
+            default_to = sel_it.get("to_c") or "없음"
+            single_badge = f"TIER {sel_it.get('tier_num', 1)} · {sel_it.get('stage', '')}"
+            single_title = f"**{sel_it['player']}**, {sel_it['to_c']} 이적설\n{sel_it['headline'][:26]}"
+            single_sub = f"{sel_it['from_c']} ➔ {sel_it['to_c']} · {sel_it['fee_krw']}"
+            fee_short = sel_it.get("fee") or ""
+        else:
+            active_mode = "daily"
+            if board_items:
+                top_it = board_items[0]
+                default_from = top_it.get("from_c") or "없음"
+                default_to = top_it.get("to_c") or "없음"
+                single_badge = f"TIER {top_it.get('tier_num', 1)} · {top_it.get('stage', '')}"
+                single_title = f"**{top_it['player']}**, {top_it['to_c']} 이적설"
+                single_sub = f"{top_it['from_c']} ➔ {top_it['to_c']} · {top_it['fee_krw']}"
+                fee_short = top_it.get("fee") or ""
+
+        club_opts = _get_thumb_club_options(extra_clubs)
+        with sc2:
+            f_idx = club_opts.index(default_from) if default_from in club_opts else 0
+            default_from = st.selectbox("🛡️ 원소속 로고", club_opts, index=f_idx, key=f"ts_fr_{widget_key}_{chosen_src[:12]}")
+        with sc3:
+            t_idx = club_opts.index(default_to) if default_to in club_opts else 0
+            default_to = st.selectbox("🛡️ 영입구단 로고", club_opts, index=t_idx, key=f"ts_to_{widget_key}_{chosen_src[:12]}")
+        with sc4:
+            wm_in = st.text_input("🔖 기본 워터마크", value=wm_default, key=f"ts_wm_{widget_key}")
+            st.session_state["thumb_watermark"] = wm_in
+            wm_default = wm_in
+
+    payload = {
+        "mode": active_mode,
+        "ratio": "1:1",
+        "theme": "t03" if active_mode == "daily" else "t01",
+        "bg": "c01" if active_mode == "daily" else "c04",
+        "layout": "d01" if active_mode == "daily" else "s01",
+        "badge": daily_badge if active_mode == "daily" else single_badge,
+        "date_label": date_lbl,
+        "title": daily_title if active_mode == "daily" else single_title,
+        "subtitle": daily_sub if active_mode == "daily" else single_sub,
+        "watermark": wm_default,
+        "from_name": "" if default_from == "없음" else default_from,
+        "to_name": "" if default_to == "없음" else default_to,
+        "from_logo": _logo_b64_uri(default_from, glogos),
+        "to_logo": _logo_b64_uri(default_to, glogos),
+        "fee_short": fee_short,
+        "single_badge": single_badge,
+        "single_title": single_title,
+        "single_subtitle": single_sub,
+        "daily_badge": daily_badge,
+        "daily_title": daily_title,
+        "daily_subtitle": daily_sub,
+        "daily_items": daily_items_payload,
+    }
+    safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+    html_out = _THUMB_STUDIO_HTML.replace("__DATA_JSON__", safe_json)
+    components.html(html_out, height=760, scrolling=True)
+
+def render_blog_thumb(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: dict = None):
+    """개별 기사 펼치기에서도 V9.0 ULTRA 썸네일 스튜디오를 바로 호출"""
+    render_thumbnail_studio_v9(
+        glogos=glogos,
+        widget_key=f"card_{card_idx}",
+        mode="single",
+        single_item=item,
+        single_ai=ai,
+    )
+
+# ==================== PART 2 끝 (아래 줄에 PART 3 붙여넣기) ====================
+# ==================== PART 3 시작 (맨 앞 공백 없이 붙여넣기) ====================
 @st.cache_data(ttl=300, show_spinner=False)
 def fetch_all(sources, strict: bool):
     res = []
@@ -1632,12 +2866,12 @@ def render_blog_table(item: dict, ai: dict, card_idx: str):
     fee_v = format_fee_with_krw(s_str(ai.get("fee"), item["fee"]))
     stg_v = s_str(ai.get("stage"), item["stage"])
     clauses = extract_special_clauses(f"{item.get('title_en','')} {fee_v}", ai.get("clauses"))
-    is_u21, u21_age = extract_u21_info(age_pos)
+    is_u21, _ = extract_u21_info(age_pos)
     is_stepup, f_minor, t_big5 = detect_minor_to_big5(f_club, t_club)
     std_ag, pipe_note = match_agent_pipeline(ai.get("agency", ""), t_club)
     ag_conn = s_str(ai.get("agent_connection")) or pipe_note
 
-    u21_tag = f" <span style='background:#fef9c3;color:#854d0e;padding:2px 6px;border-radius:4px;font-size:11.5px;font-weight:800;'>🌟 U-21 유망주</span>" if is_u21 else ""
+    u21_tag = " <span style='background:#fef9c3;color:#854d0e;padding:2px 6px;border-radius:4px;font-size:11.5px;font-weight:800;'>🌟 U-21 유망주</span>" if is_u21 else ""
     step_tag = f" <span style='background:#d1fae5;color:#065f46;padding:2px 6px;border-radius:4px;font-size:11.5px;font-weight:800;'>🚀 빅리그 입성 ({s_esc(f_minor)}➔{s_esc(t_big5)})</span>" if is_stepup else ""
     clause_row = f"<tr><th style='background:#f1f5f9;padding:8px 10px;border:1px solid #cbd5e1;text-align:left;'>📑 특수 계약 조항</th><td style='padding:8px 10px;border:1px solid #cbd5e1;'><b>{s_esc(', '.join(clauses))}</b></td></tr>" if clauses else ""
     if std_ag:
@@ -1806,39 +3040,7 @@ def render_visual_card(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: 
       <button class="btn" onclick="html2canvas(document.getElementById('{cid}'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='report_{card_idx}.png';a.href=c.toDataURL();a.click();}})">📸 스카우팅 리포트 PNG 저장</button>
     </body></html>""", height=610 if std_ag else 555, scrolling=False)
 
-def render_blog_thumb(item: dict, logo_bytes, card_idx: str, glogos: dict, ai: dict = None):
-    tm = TIER_META[item["tier"]]; accent = tm["color"]
-    title_main = s_str(ai.get("headline_ko"), item["title_ko"]) if ai else item["title_ko"]
-    fee_disp = format_fee_with_krw(s_str(ai.get("fee"), item["fee"])) if ai else format_fee_with_krw(item["fee"])
-    sub_main = f"{s_str(ai.get('from_club'))} ➔ {s_str(ai.get('to_club'))} · {fee_disp}" if ai else f"{item['source']} · {item['stage']}"
-    f_logo = get_logo_by_name(ai.get("from_club", ""), glogos) if ai else None
-    t_logo = (get_logo_by_name(ai.get("to_club", ""), glogos) if ai else None) or logo_bytes
-    logos_html = ""
-    if f_logo: logos_html += f'<img src="data:image/png;base64,{base64.b64encode(f_logo).decode()}" style="width:64px;height:64px;object-fit:contain;" /><span style="font-size:24px;color:#38bdf8;font-weight:900;">➔</span>'
-    if t_logo: logos_html += f'<img src="data:image/png;base64,{base64.b64encode(t_logo).decode()}" style="width:64px;height:64px;object-fit:contain;" />'
-    if not logos_html: logos_html = '<div style="font-size:48px;">⚽</div>'
-    tid = f"th-{card_idx}"
-    components.html(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
-    <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
-    <style>
-      body{{margin:0;padding:4px;background:transparent;font-family:-apple-system,BlinkMacSystemFont,"Malgun Gothic",sans-serif;color:#fff;}}
-      .th{{width:640px;height:330px;background:radial-gradient(circle at top right,#1e3a8a,#0b1120 70%);border:2px solid {accent};border-radius:16px;padding:28px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;}}
-      .tag{{display:inline-block;background:{accent};color:#0b1120;font-weight:900;font-size:13px;padding:5px 14px;border-radius:999px;}}
-      .ttl{{font-size:26px;font-weight:900;line-height:1.35;margin:10px 0;text-shadow:0 2px 10px rgba(0,0,0,0.5);}}
-      .sub{{font-size:15px;color:#cbd5e1;font-weight:600;}}
-      .btn{{margin-top:8px;background:#10b981;color:#0b1120;border:none;border-radius:8px;padding:8px 16px;font-size:13px;font-weight:800;cursor:pointer;}}
-    </style></head><body>
-      <div id="{tid}" class="th">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <span class="tag">TIER {item['tier']} · {s_esc(item['stage'])}</span>
-          <div style="display:flex;align-items:center;gap:12px;">{logos_html}</div>
-        </div>
-        <div><div class="ttl">{s_esc(title_main)}</div><div class="sub">{s_esc(sub_main)}</div></div>
-      </div>
-      <button class="btn" onclick="html2canvas(document.getElementById('{tid}'),{{backgroundColor:'#0b1120',scale:2}}).then(c=>{{const a=document.createElement('a');a.download='blog_thumb_{card_idx}.png';a.href=c.toDataURL();a.click();}})">🖼️ 블로그 대표 썸네일 PNG 저장</button>
-    </body></html>""", height=395, scrolling=False)
-
-# ================= ⚡ 이적 보드 탭 V8.9 (에이전트 커넥션 · 빅리그 입성 · U-21 통합) =================
+# ================= ⚡ 이적 보드 탭 V9.0 (썸네일 스튜디오 · 에이전트 · 빅리그입성 · U-21) =================
 TRANSFER_BOARD_CSS = """<style>
 .tb-wrap { display: flex; flex-direction: column; gap: 7px; margin-top: 8px; }
 .tb-row { background: #0f172a; border: 1px solid #1e293b; border-radius: 11px; padding: 11px 14px; color: #e2e8f0; transition: border-color 0.15s; }
@@ -2025,7 +3227,7 @@ def _deduplicate_board_items(items: list, hist_index: list = None) -> list:
     return merged
 
 def render_board_png_export(filtered_items: list, glogos: dict, selected_date: str = "", custom_title: str = ""):
-    """카페 PC 가로형 / 모바일 4:5 세로형 / 인스타 1:1 카드뉴스 PNG 생성기 (U-21·빅리그입성·에이전트 반영)"""
+    """카페 PC 가로형 / 모바일 4:5 세로형 / 인스타 1:1 카드뉴스 PNG 생성기"""
     date_lbl = selected_date.replace("-", ".") if selected_date else datetime.now(KST).strftime("%Y.%m.%d")
     board_title = custom_title or "⚽ 유럽 축구 이적시장 핵심 현황판"
     mobile_title = custom_title or "⚽ 오늘의 이적시장 요약"
@@ -2041,7 +3243,7 @@ def render_board_png_export(filtered_items: list, glogos: dict, selected_date: s
         rows_png = []
         for it in filtered_items[:12]:
             dup_b = f'<span class="p-dup">+{len(it.get("extra_reports", []))}매체</span>' if it.get("extra_reports") else ""
-            u21_b = f'<span class="p-u21">🌟 U-21</span>' if it.get("is_u21") else ""
+            u21_b = '<span class="p-u21">🌟 U-21</span>' if it.get("is_u21") else ""
             ag_b = '<span class="p-ag">🤝 커넥션</span>' if it.get("agent_connection") else ""
             step_b = f'<div><span class="p-step">🚀 {s_esc(it["stepup_lbl"])}</span></div>' if it.get("is_stepup") else ""
             cl_html = "".join([f'<span class="p-cl">📑 {s_esc(c)}</span>' for c in (it.get("clauses") or [])[:2]])
@@ -2760,6 +3962,8 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
 
     if not ai_rows:
         st.info("아직 `AI분석` 시트에 저장된 데이터가 없습니다. 위의 **[🚀 주요 루머 5건 일괄 AI 분석]** 버튼을 누르거나 메인 탭에서 개별 기사를 AI 분석하면 여기에 보드가 자동으로 채워집니다.")
+        with st.expander("🖼️ 빈 보드 상태에서도 V9.0 썸네일 스튜디오 바로 열어보기"):
+            render_thumbnail_studio_v9(glogos=glogos, widget_key="board_empty", mode="daily", board_items=[])
         return
 
     opt1, opt2 = st.columns(2)
@@ -2768,7 +3972,6 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
     with opt2:
         dedup_players = st.checkbox("🔗 동일 선수 중복 자동 묶기 (표기 통일 사전 적용)", value=True, key="tb_dedup_players")
 
-    # V8.9 전용 스카우팅 레이더 필터 3종
     rf1, rf2, rf3 = st.columns(3)
     with rf1:
         only_stepup = st.checkbox("🚀 중소리그 ➔ 빅5 입성만 보기", value=False, key="tb_only_stepup")
@@ -3015,10 +4218,10 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
             cart_opts.append(c_lbl)
             cart_map[c_lbl] = it
         saved_cart = [x for x in st.session_state.get("tb_cart_sel", []) if x in cart_map]
-        cart_hdr = f"🛒 포스팅 장바구니 — {len(saved_cart)}명 선택됨 (원하는 선수만 골라 기획 PNG·블로그 표 뽑기)" if saved_cart else "🛒 포스팅 장바구니 — 원하는 선수만 골라 기획 포스팅 묶음 만들기"
+        cart_hdr = f"🛒 포스팅 장바구니 — {len(saved_cart)}명 선택됨 (원하는 선수만 골라 기획 썸네일·PNG·블로그 표 뽑기)" if saved_cart else "🛒 포스팅 장바구니 — 원하는 선수만 골라 기획 포스팅 묶음 만들기"
         with st.expander(cart_hdr, expanded=bool(saved_cart)):
             chosen_cart = st.multiselect(
-                "장바구니에 담을 선수 선택 (선택한 순서대로 PNG와 블로그 표가 만들어집니다)",
+                "장바구니에 담을 선수 선택 (선택한 순서대로 썸네일·PNG·블로그 표가 만들어집니다)",
                 options=cart_opts,
                 default=saved_cart,
                 key="tb_cart_sel",
@@ -3026,14 +4229,14 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
             cc1, cc2 = st.columns([2.2, 1.8])
             with cc1:
                 cart_title = st.text_input(
-                    "🏷️ 기획 포스팅 맞춤 제목 (PNG 헤더 · 블로그 AI 문구에 자동 반영)",
+                    "🏷️ 기획 포스팅 맞춤 제목 (썸네일·PNG 헤더·블로그 AI 문구에 자동 반영)",
                     placeholder="예: 포르투갈·네덜란드 리그에서 빅5로 향하는 U-21 유망주 4인방",
                     key="tb_cart_title",
                 )
             with cc2:
                 st.write("")
                 use_cart_only = st.toggle(
-                    "🛒 아래 PNG · 블로그 표에 장바구니 선택 선수만 출력",
+                    "🛒 아래 썸네일 · PNG · 블로그 표에 장바구니 선택 선수만 출력",
                     value=(len(chosen_cart) > 0),
                     disabled=(len(chosen_cart) == 0),
                     key="tb_use_cart",
@@ -3042,7 +4245,7 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
                 export_items = [cart_map[x] for x in chosen_cart]
                 if cart_title.strip():
                     export_title = cart_title.strip()
-                st.success(f"🛒 장바구니 모드 활성 중 — 선택한 **{len(export_items)}명**만 아래 카페 PNG와 블로그 표에 출력됩니다.")
+                st.success(f"🛒 장바구니 모드 활성 중 — 선택한 **{len(export_items)}명**만 아래 썸네일·PNG·블로그 표에 출력됩니다.")
 
     # ⚙️ 보드 항목 전체 편집 · 삭제
     st.write("")
@@ -3132,12 +4335,22 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
 
     if export_items or all_parsed or hist_index:
         st.write("")
-        ex_cafe, ex_blog, ex_club, ex_acc = st.tabs([
+        ex_thumb, ex_cafe, ex_blog, ex_club, ex_acc = st.tabs([
+            "🖼️ 썸네일 스튜디오 V9.0 (블로그·카페)",
             "🎨 카페용 보드 / 모바일 카드뉴스 (PNG)",
             "📝 블로그용 저품질 방지 표 (AI 문구 + 복붙)",
             "🏟️ 구단별 IN / OUT / LINK 현황판 (PNG + 표)",
             "📊 기자·언론사 적중률 성적표 (PNG + 표)",
         ])
+        with ex_thumb:
+            render_thumbnail_studio_v9(
+                glogos=glogos,
+                widget_key="board_main",
+                mode="daily",
+                board_items=export_items or all_parsed,
+                selected_date=sel_date,
+                custom_title=export_title,
+            )
         with ex_cafe:
             if export_items:
                 render_board_png_export(export_items, glogos, sel_date, export_title)
@@ -3153,14 +4366,15 @@ def render_transfer_board_tab(ai_rows: list, glogos: dict, all_enriched: list, g
         with ex_acc:
             render_media_accuracy_report(ai_rows, hist_index or [])
 
-# ==================== PART 2 끝 (아래 줄에 PART 3 붙여넣기) ====================
-# ==================== PART 3 시작 (맨 앞 공백 없이 붙여넣기) ====================
+# ==================== PART 3 끝 (아래 줄에 PART 4 붙여넣기) ====================
+# ==================== PART 4 시작 (맨 앞 공백 없이 붙여넣기) ====================
 st.session_state.setdefault("ai_reports", {})
 st.session_state.setdefault("timeline_blogs", {})
 st.session_state.setdefault("bookmarks", {})
 st.session_state.setdefault("quick_club", "")
 st.session_state.setdefault("time_filter", "전체")
 st.session_state.setdefault("open_exp", "")
+st.session_state.setdefault("thumb_watermark", "TRANSFER INSIGHT")
 st.session_state.setdefault("cleanup_cutoff_date", (datetime.now(KST) - timedelta(days=14)).date())
 
 try: default_key = st.secrets.get("GEMINI_API_KEY", "")
@@ -3299,8 +4513,8 @@ if include_archive_1y and gs_archives:
         })
         arch_1y_cnt += 1
 
-st.title("⚽ 실시간 축구 이적 루머 대시보드 V8.9")
-st.caption("🤝 에이전트 커넥션 · 🚀 중소리그➔빅5 입성 · 🌟 U-21 유망주 · 성사 확률 게이지 · 🚫 루머 일축 · 🛒 장바구니")
+st.title("⚽ 실시간 축구 이적 루머 대시보드 V9.0")
+st.caption("🖼️ V9.0 ULTRA 썸네일 스튜디오 (30테마×20 Canvas배경×20구도) · 🤝 에이전트 커넥션 · 🚀 빅리그 입성 · 🌟 U-21 유망주")
 
 q_clubs = ["전체", "아스널", "맨시티", "맨유", "리버풀", "첼시", "토트넘", "레알마드리드", "바르셀로나", "바이에른뮌헨"]
 q_cols = st.columns(len(q_clubs))
@@ -3522,7 +4736,7 @@ st.write("")
 
 tab_all, tab_board, tab_t1, tab_t2, tab_t3, tab_deny, tab_bm, tab_hist = st.tabs([
     f"📋 전체 ({len(processed)})",
-    f"⚡ 이적 보드 ({ai_saved_cnt})",
+    f"⚡ 이적 보드 & 썸네일 ({ai_saved_cnt})",
     f"🟢 Tier 1 ({t1})",
     f"🟡 Tier 2 ({t2})",
     f"🔴 Tier 3 ({t3})",
@@ -3601,7 +4815,7 @@ def render_list(items: list, prefix: str):
                         st.markdown(f"- **{rtm['badge']}** `{rel['source']}` ({rel['rel_time']}) — [{rel['title_ko']}]({rel['link']})")
 
             exp_key = f"{prefix}_{idx}"
-            with st.expander("✍️ 블로그 표 요약 & 카페 리포트 생성", expanded=(st.session_state.get("open_exp") == exp_key)):
+            with st.expander("✍️ 블로그 표 요약 & 카페 리포트 · V9.0 썸네일 생성", expanded=(st.session_state.get("open_exp") == exp_key)):
                 manual_txt = st.text_area(
                     "📋 원문 수동 복붙 (유료 기사·추출 차단 시 원문을 붙여넣으면 이 내용을 최우선으로 분석)",
                     key=f"manual_{prefix}_{idx}",
@@ -3689,7 +4903,7 @@ def render_list(items: list, prefix: str):
                         st.code(build_cafe_post(item, ai_data), language=None)
                     else:
                         st.info("위의 [✨ 단일 원문 AI 요약] 또는 [🔥 동시 보도 통합 AI 교차검증] 버튼을 누르면 블로그에 바로 붙여넣을 수 있는 깔끔한 표가 만들어집니다.")
-                    if st.checkbox("🖼️ 블로그 대표 썸네일 PNG도 같이 만들기 (선택)", key=f"th_chk_{prefix}_{idx}"):
+                    if st.checkbox("🖼️ V9.0 ULTRA 썸네일 스튜디오 열기 (블로그 1:1 · 카페 16:9)", key=f"th_chk_{prefix}_{idx}"):
                         render_blog_thumb(item, l_bytes, f"{prefix}_{idx}", gdrive_logos, ai_data)
                 with sub_cafe:
                     render_visual_card(item, l_bytes, f"{prefix}_{idx}", gdrive_logos, ai_data)
@@ -3812,4 +5026,4 @@ with tab_hist:
                             st.rerun()
                         else:
                             st.error("삭제 처리에 실패했습니다. 최신 Apps Script(Code.gs)가 배포되었는지 확인해 주세요.")
-# ==================== PART 3 끝 (app.py V8.9 완성) ====================
+# ==================== PART 4 끝 (app.py V9.0 완성) ====================
